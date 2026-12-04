@@ -23,6 +23,18 @@
   "functions": {
     "api/fetch-ads-spend.js": {
       "maxDuration": 60
+    },
+    "api/fetch-organic.js": {
+      "maxDuration": 60
+    },
+    "api/llm-visibility.js": {
+      "maxDuration": 60
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/llm-visibility?run=1",
+      "schedule": "17 3 * * *"
+    }
+  ]
 }

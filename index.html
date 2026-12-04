@@ -399,6 +399,36 @@
             border: 1px solid #c3e6cb;
         }
 
+        /* Organic search and AI visibility */
+        .section-title.organic-title { border-bottom-color: #0A9373; }
+        .subhead { display: flex; justify-content: space-between; align-items: flex-end; gap: 15px; flex-wrap: wrap; margin: 30px 0 16px; }
+        .subhead h3 { font-size: 18px; color: #1f2937; margin-bottom: 4px; }
+        .subhead small { font-size: 13px; color: #6b7280; }
+        .kpi-card.organic { background: linear-gradient(135deg, #0A9373 0%, #0f766e 100%); }
+        .kpi-card.ai { background: linear-gradient(135deg, #374151 0%, #1f2937 100%); }
+        .kpi-card .change-line { font-size: 12.5px; margin-top: 8px; opacity: 0.95; }
+        .kpi-card .chg-up { color: #bbf7d0; font-weight: 700; }
+        .kpi-card .chg-down { color: #fecaca; font-weight: 700; }
+        .info-box {
+            background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 10px;
+            padding: 16px 20px; margin-bottom: 20px; line-height: 1.6; font-size: 14px;
+        }
+        .info-box ol { margin: 6px 0 0 20px; }
+        .info-box code { background: #e0f2fe; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+        .data-note { font-size: 12.5px; color: #6b7280; margin: -14px 0 24px; line-height: 1.6; }
+        .data-note:empty { display: none; }
+        .tables-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 30px; margin-bottom: 30px; }
+        .table-container td.num, .table-container th.num { text-align: right; white-space: nowrap; }
+        .table-container td.url { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .seg-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; vertical-align: 0.05em; }
+        .llm-cell { text-align: center; white-space: nowrap; font-weight: 600; }
+        .llm-yes { color: #15803d; }
+        .llm-cited { color: #0A9373; }
+        .llm-no { color: #9ca3af; font-weight: 400; }
+        .llm-prompt { max-width: 420px; }
+        .llm-prompt[dir="rtl"] { text-align: right; }
+        .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; background: #f3f4f6; color: #4b5563; margin-right: 4px; }
+
         @media (max-width: 768px) {
             .charts-grid {
                 grid-template-columns: minmax(0, 1fr);
@@ -503,6 +533,26 @@
         <div id="unpaidCards" class="kpi-grid"></div>
         <div id="unpaidCharts" class="charts-grid"></div>
         <div id="unpaidTable" class="table-container"></div>
+
+        <!-- ===== ORGANIC SEARCH & AI VISIBILITY ===== -->
+        <div class="section-title organic-title"><span>Organic Search &amp; AI Visibility</span><small>Google Search Console, GA4 organic and AI-assistant visits, and how often AI assistants recommend us</small></div>
+        <div id="organicMessage"></div>
+        <div id="organicCards" class="kpi-grid"></div>
+        <p id="organicNote" class="data-note"></p>
+        <div id="organicSegments" class="table-container" style="margin-bottom: 30px;"></div>
+        <div id="organicCharts" class="charts-grid"></div>
+        <div id="organicTables" class="tables-grid"></div>
+
+        <div class="subhead">
+            <div>
+                <h3>AI Assistant Visibility</h3>
+                <small>The same customer questions are asked to ChatGPT, Perplexity, Gemini and Claude every week. Shows whether they name BuyAnyInsurance, link to us, and which competitors they name instead. Doesn't follow the date range above.</small>
+            </div>
+        </div>
+        <div id="llmMessage"></div>
+        <div id="llmCards" class="kpi-grid"></div>
+        <div id="llmCharts" class="charts-grid"></div>
+        <div id="llmPrompts" class="table-container" style="margin-bottom: 30px;"></div>
 
         <!-- ===== COMBINED ===== -->
         <div class="section-title"><span>Combined Performance</span><small>Paid and unpaid together</small></div>
@@ -663,6 +713,8 @@
 
             // Trend charts load alongside; finished periods come from cache after the first load
             loadTrends();
+            loadOrganic(dateFrom, dateTo);
+            loadLlm();
 
             // Current period plus the period before it (for the written summary's comparison)
             const prevRange = previousPeriod(dateFrom, dateTo);
@@ -1812,6 +1864,323 @@
             setTimeout(() => {
                 container.innerHTML = '';
             }, 5000);
+        }
+
+        // ===================== Organic search & AI visibility =====================
+        // Search Console + GA4 follow the date range; AI-assistant tracking is weekly and doesn't.
+        Object.assign(UI_ICONS, {
+            search: '<circle cx="11" cy="11" r="8" /> <path d="m21 21-4.34-4.34" />',
+            bot: '<path d="M12 8V4H8" /> <rect width="16" height="12" x="4" y="8" rx="2" /> <path d="M2 14h2" /> <path d="M20 14h2" /> <path d="M15 13v2" /> <path d="M9 13v2" />',
+            book: '<path d="M12 7v14" /> <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />',
+            link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /> <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />'
+        });
+        const SEG_ORDER = ['blogEn', 'blogAr', 'siteEn', 'siteAr'];
+        const SEG_COLORS = { blogEn: '#667eea', blogAr: '#d97706', siteEn: '#0A9373', siteAr: '#E8590C' };
+        const AI_COLORS = { chatgpt: '#0A9373', perplexity: '#0866FF', gemini: '#E8590C', claude: '#d97706' };
+        const CTA_LABELS = {
+            sidebar_quote: 'Sidebar: Get a quote', sidebar_call: 'Sidebar: Call', post_compare_box: 'In-post product box',
+            read_next_more_in_category: 'Read next: More in category', header_get_quote: 'Header: Get a quote',
+            call_link: 'Phone link in post', in_content_product_link: 'Product link in post'
+        };
+        let organicChartObjs = [];
+        let llmChartObjs = [];
+        let organicRun = 0;
+        let llmLoadedAt = 0;
+
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const int = v => Math.round(v || 0).toLocaleString();
+        const pct1 = v => v === null || v === undefined ? '–' : `${v.toFixed(1)}%`;
+        const pos1 = v => v === null || v === undefined ? '–' : v.toFixed(1);
+
+        // "+12% vs previous period" for a card; for position, lower is better
+        function changeLine(cur, prev, lowerIsBetter, label = 'vs previous period') {
+            if (prev === null || prev === undefined || cur === null || cur === undefined) return '';
+            if (!prev) return cur ? `<div class="change-line">New ${label}</div>` : '';
+            const diff = lowerIsBetter ? prev - cur : (cur - prev) / prev * 100;
+            const good = diff >= 0;
+            const text = lowerIsBetter
+                ? `${Math.abs(diff).toFixed(1)} places ${good ? 'higher' : 'lower'}`
+                : `${diff >= 0 ? '+' : '−'}${Math.abs(diff).toFixed(0)}%`;
+            return `<div class="change-line"><span class="${good ? 'chg-up' : 'chg-down'}">${good ? '▲' : '▼'} ${text}</span> ${label}</div>`;
+        }
+
+        function cardHtml(cls, icon, title, value, sub) {
+            return `<div class="kpi-card ${cls}"><h4>${uiIcon(icon)} ${title}</h4><div class="value">${value}</div>${sub || ''}</div>`;
+        }
+
+        function chartBox(container, id, title, note) {
+            const div = document.createElement('div');
+            div.className = 'chart-container';
+            div.innerHTML = `<h3>${title}</h3>${note ? `<p class="data-note" style="margin:-12px 0 12px">${note}</p>` : ''}<canvas id="${id}"></canvas>`;
+            container.appendChild(div);
+            return document.getElementById(id);
+        }
+
+        const barOptions = (format, extra = {}) => ({
+            responsive: true, maintainAspectRatio: true,
+            plugins: { legend: { display: true, position: 'top' }, valueLabels: { format: format || (v => Math.round(v).toLocaleString()) } },
+            scales: { x: { grid: { display: false } }, y: { beginAtZero: true, grace: '15%', grid: { color: '#f0f0f0' }, ticks: { callback: v => v.toLocaleString() } } },
+            ...extra
+        });
+
+        async function loadOrganic(dateFrom, dateTo) {
+            const run = ++organicRun;
+            const msg = document.getElementById('organicMessage');
+            let data;
+            try {
+                const res = await fetch(`/api/fetch-organic?startDate=${dateFrom}&endDate=${dateTo}`);
+                data = await res.json();
+            } catch (e) {
+                if (run === organicRun) msg.innerHTML = `<div class="error">Couldn't load organic search data: ${esc(e.message)}</div>`;
+                return;
+            }
+            if (run !== organicRun) return;
+            organicChartObjs.forEach(c => c.destroy());
+            organicChartObjs = [];
+            ['organicCards', 'organicSegments', 'organicCharts', 'organicTables', 'organicNote'].forEach(id => { document.getElementById(id).innerHTML = ''; });
+            document.getElementById('organicSegments').style.display = 'none';
+
+            if (data.setupNeeded) {
+                msg.innerHTML = `<div class="info-box"><strong>Search Console and GA4 aren't connected yet.</strong>
+                    <ol><li>Create a Google Cloud service account and download its JSON key.</li>
+                    <li>Add its email as a user in Search Console (buyanyinsurance.ae) and as a Viewer in GA4 (property 352139705).</li>
+                    <li>In Vercel → marketing-dashboard → Settings → Environment Variables, add <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> with the whole key file, then redeploy.</li></ol>
+                    Full steps are in <code>docs/ORGANIC-AI-SETUP.md</code> in the repository.</div>`;
+                return;
+            }
+            const errs = Object.entries(data.errors || {}).map(([k, v]) => `${k === 'gsc' ? 'Search Console' : 'GA4'}: ${esc(v)}`);
+            msg.innerHTML = errs.length ? `<div class="error">Some organic data couldn't load. ${errs.join(' · ')}</div>` : '';
+            try {
+                renderOrganic(data.gsc, data.ga4);
+            } catch (e) {
+                msg.innerHTML += `<div class="error">Couldn't draw the organic section: ${esc(e.message)}</div>`;
+                console.error('Organic render error:', e);
+            }
+        }
+
+        function renderOrganic(gsc, ga4) {
+            const cards = [];
+            if (gsc) {
+                const t = gsc.totals, p = gsc.previous;
+                const blog = gsc.segments.blogEn.clicks + gsc.segments.blogAr.clicks;
+                const prevBlog = gsc.previousSegments.blogEn.clicks + gsc.previousSegments.blogAr.clicks;
+                cards.push(cardHtml('organic', 'search', 'Google Clicks', int(t.clicks),
+                    `<div class="sub-metric"><strong>Impressions:</strong> ${int(t.impressions)}<br><strong>CTR:</strong> ${pct1(t.ctr)}</div>${changeLine(t.clicks, p.clicks)}`));
+                cards.push(cardHtml('organic', 'target', 'Avg. Google Position', pos1(t.position),
+                    `<div class="sub-metric">Lower is better; 1 = top result</div>${changeLine(t.position, p.position, true)}`));
+                cards.push(cardHtml('organic', 'book', 'Blog Clicks', int(blog),
+                    `<div class="sub-metric"><strong>English:</strong> ${int(gsc.segments.blogEn.clicks)}<br><strong>Arabic:</strong> ${int(gsc.segments.blogAr.clicks)}</div>${changeLine(blog, prevBlog)}`));
+                const nbShare = t.clicks ? gsc.nonBrand.clicks / t.clicks * 100 : 0;
+                cards.push(cardHtml('organic', 'users', 'Non-brand Clicks', int(gsc.nonBrand.clicks),
+                    `<div class="sub-metric">${pct1(nbShare)} of clicks came from searches that didn't name BuyAnyInsurance</div>`));
+            }
+            if (ga4) {
+                cards.push(cardHtml('organic', 'sales', 'Organic Sessions (GA4)', int(ga4.organic.sessions),
+                    `<div class="sub-metric"><strong>Engaged:</strong> ${int(ga4.organic.engagedSessions)}<br><strong>Key events:</strong> ${int(ga4.organic.keyEvents)}</div>`));
+                cards.push(cardHtml('ai', 'bot', 'Visits from AI Assistants', int(ga4.ai.total.sessions),
+                    `<div class="sub-metric"><strong>Key events:</strong> ${int(ga4.ai.total.keyEvents)}<br>${ga4.ai.byAssistant.slice(0, 3).map(a => `${esc(a.assistant)} ${int(a.sessions)}`).join(' · ') || 'None yet'}</div>${changeLine(ga4.ai.total.sessions, ga4.ai.previous.sessions)}`));
+            }
+            document.getElementById('organicCards').innerHTML = cards.join('');
+
+            const notes = [];
+            if (gsc) notes.push(`Compared with ${rangeLabel(gsc.previousRange.from, gsc.previousRange.to)}. ${gsc.note}`);
+            if (ga4) notes.push(ga4.note);
+            document.getElementById('organicNote').textContent = notes.join(' ');
+
+            // Section table: blog vs main site, English vs Arabic
+            if (gsc) {
+                const box = document.getElementById('organicSegments');
+                box.style.display = '';
+                const rows = SEG_ORDER.map(k => {
+                    const s = gsc.segments[k], ps = gsc.previousSegments[k];
+                    const g = ga4 ? ga4.organicBySegment[k] : null;
+                    const ch = ps.clicks ? (s.clicks - ps.clicks) / ps.clicks * 100 : null;
+                    return `<tr><td><span class="seg-dot" style="background:${SEG_COLORS[k]}"></span>${esc(gsc.segmentLabels[k])}</td>
+                        <td class="num">${int(s.clicks)}</td>
+                        <td class="num">${ch === null ? '–' : `<span class="${ch >= 0 ? 'up-good' : 'down-bad'}">${ch >= 0 ? '+' : '−'}${Math.abs(ch).toFixed(0)}%</span>`}</td>
+                        <td class="num">${int(s.impressions)}</td><td class="num">${pct1(s.ctr)}</td><td class="num">${pos1(s.position)}</td>
+                        <td class="num">${g ? int(g.sessions) : '–'}</td><td class="num">${g ? int(g.keyEvents) : '–'}</td></tr>`;
+                }).join('');
+                box.innerHTML = `<h3>Organic Search by Section</h3><table><thead><tr><th>Section</th><th class="num">Google clicks</th><th class="num">vs previous</th>
+                    <th class="num">Impressions</th><th class="num">CTR</th><th class="num">Avg. position</th><th class="num">GA4 organic sessions</th><th class="num">Key events</th></tr></thead><tbody>${rows}</tbody></table>`;
+            }
+
+            const charts = document.getElementById('organicCharts');
+            if (gsc && gsc.daily.length) {
+                organicChartObjs.push(new Chart(chartBox(charts, 'orgDaily', 'Google Clicks per Day: Whole Site vs Blog'), {
+                    type: 'line',
+                    data: {
+                        labels: gsc.daily.map(d => new Date(d.date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })),
+                        datasets: [
+                            { label: 'Whole site', data: gsc.daily.map(d => d.clicks), borderColor: '#0A9373', backgroundColor: '#0A9373', tension: 0.3, pointRadius: 2 },
+                            { label: 'Blog', data: gsc.daily.map(d => d.blogClicks), borderColor: '#667eea', backgroundColor: '#667eea', borderDash: [5, 4], tension: 0.3, pointRadius: 2 }
+                        ]
+                    },
+                    options: { responsive: true, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'top' } },
+                        scales: { x: { grid: { display: false } }, y: { beginAtZero: true, grid: { color: '#f0f0f0' } } } }
+                }));
+            }
+            if (gsc) {
+                organicChartObjs.push(new Chart(chartBox(charts, 'orgSeg', 'Google Clicks by Section: This Period vs Previous'), {
+                    type: 'bar',
+                    data: {
+                        labels: SEG_ORDER.map(k => gsc.segmentLabels[k]),
+                        datasets: [
+                            { label: 'Previous period', data: SEG_ORDER.map(k => gsc.previousSegments[k].clicks), backgroundColor: 'rgba(156, 163, 175, 0.5)', borderColor: '#9ca3af', borderWidth: 2 },
+                            { label: 'This period', data: SEG_ORDER.map(k => gsc.segments[k].clicks), backgroundColor: SEG_ORDER.map(k => SEG_COLORS[k] + 'cc'), borderColor: SEG_ORDER.map(k => SEG_COLORS[k]), borderWidth: 2 }
+                        ]
+                    },
+                    options: barOptions(), plugins: [valueLabelsPlugin]
+                }));
+            }
+            if (ga4) {
+                const ai = ga4.ai.byAssistant;
+                const c = chartBox(charts, 'orgAi', 'Visits from AI Assistants (GA4)', ai.length ? '' : 'No visits from AI assistants in this period yet.');
+                if (ai.length) {
+                    organicChartObjs.push(new Chart(c, {
+                        type: 'bar',
+                        data: { labels: ai.map(a => a.assistant), datasets: [
+                            { label: 'Sessions', data: ai.map(a => a.sessions), backgroundColor: 'rgba(55, 65, 81, 0.75)', borderColor: '#374151', borderWidth: 2 },
+                            { label: 'Key events', data: ai.map(a => a.keyEvents), backgroundColor: 'rgba(10, 147, 115, 0.65)', borderColor: '#0A9373', borderWidth: 2 }
+                        ] },
+                        options: barOptions(), plugins: [valueLabelsPlugin]
+                    }));
+                }
+                const cta = ga4.cta || [];
+                const note = ga4.ctaError ? 'CTA clicks will show here once GA4 has processed the first cta_click events (usually within 24–48 hours).' : (cta.length ? 'Clicks on calls to action inside blog posts.' : 'No blog CTA clicks recorded in this period yet.');
+                const c2 = chartBox(charts, 'orgCta', 'Blog Call-to-Action Clicks', note);
+                if (cta.length) {
+                    organicChartObjs.push(new Chart(c2, {
+                        type: 'bar',
+                        data: { labels: cta.map(x => CTA_LABELS[x.ctaId] || x.ctaId), datasets: [
+                            { label: 'Clicks', data: cta.map(x => x.clicks), backgroundColor: cta.map(x => x.ctaType === 'call' ? 'rgba(217, 119, 6, 0.7)' : 'rgba(102, 126, 234, 0.75)'), borderWidth: 0 }
+                        ] },
+                        options: barOptions(null, { plugins: { legend: { display: false }, valueLabels: { format: v => v.toLocaleString() } } }), plugins: [valueLabelsPlugin]
+                    }));
+                }
+            }
+
+            // Tables: what people search for, and which pages they land on
+            if (gsc) {
+                const qTable = (title, list) => `<div class="table-container"><h3>${title}</h3>${list.length ? `<table><thead><tr><th>Search</th><th class="num">Clicks</th><th class="num">Impr.</th><th class="num">CTR</th><th class="num">Pos.</th></tr></thead><tbody>${
+                    list.map(q => `<tr><td dir="auto">${esc(q.query)}</td><td class="num">${int(q.clicks)}</td><td class="num">${int(q.impressions)}</td><td class="num">${pct1(q.ctr)}</td><td class="num">${pos1(q.position)}</td></tr>`).join('')
+                }</tbody></table>` : '<p style="color:#666">No data for this period.</p>'}</div>`;
+                const shortUrl = u => { try { const x = new URL(u); return decodeURIComponent(x.pathname); } catch (e) { return u; } };
+                const pTable = `<div class="table-container"><h3>Top Pages from Google</h3><table><thead><tr><th>Page</th><th class="num">Clicks</th><th class="num">Impr.</th><th class="num">CTR</th><th class="num">Pos.</th></tr></thead><tbody>${
+                    gsc.topPages.map(p => `<tr><td class="url" title="${esc(p.page)}"><span class="seg-dot" style="background:${SEG_COLORS[p.segment]}"></span><a href="${esc(p.page)}" target="_blank" rel="noopener" style="color:inherit">${esc(shortUrl(p.page))}</a></td><td class="num">${int(p.clicks)}</td><td class="num">${int(p.impressions)}</td><td class="num">${pct1(p.ctr)}</td><td class="num">${pos1(p.position)}</td></tr>`).join('')
+                }</tbody></table></div>`;
+                document.getElementById('organicTables').innerHTML = qTable('Top Google Searches (whole site)', gsc.topQueries) + qTable('Top Google Searches (blog)', gsc.topBlogQueries) + pTable;
+            }
+        }
+
+        async function loadLlm(force) {
+            // Weekly data: refetch at most every 30 minutes
+            if (!force && Date.now() - llmLoadedAt < 30 * 60 * 1000) return;
+            llmLoadedAt = Date.now();
+            const msg = document.getElementById('llmMessage');
+            let data;
+            try {
+                const res = await fetch('/api/llm-visibility');
+                data = await res.json();
+                if (!data.success) throw new Error(data.message || 'No data');
+            } catch (e) {
+                msg.innerHTML = `<div class="error">Couldn't load AI visibility data: ${esc(e.message)}</div>`;
+                return;
+            }
+            try {
+                renderLlm(data);
+            } catch (e) {
+                msg.innerHTML = `<div class="error">Couldn't draw the AI visibility section: ${esc(e.message)}</div>`;
+                console.error('LLM render error:', e);
+            }
+        }
+
+        function renderLlm(d) {
+            const msg = document.getElementById('llmMessage');
+            llmChartObjs.forEach(c => c.destroy());
+            llmChartObjs = [];
+            ['llmCards', 'llmCharts', 'llmPrompts'].forEach(id => { document.getElementById(id).innerHTML = ''; });
+            document.getElementById('llmPrompts').style.display = 'none';
+
+            if (!d.configured.length) {
+                msg.innerHTML = `<div class="info-box"><strong>AI assistant tracking isn't switched on yet.</strong> Add one or more of <code>OPENAI_API_KEY</code>, <code>PERPLEXITY_API_KEY</code>, <code>GEMINI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> and a <code>CRON_SECRET</code> in Vercel. A daily job then asks ${d.totals.promptsTracked} customer questions across the week. See <code>docs/ORGANIC-AI-SETUP.md</code>.</div>`;
+                return;
+            }
+            if (!d.totals.answers) {
+                msg.innerHTML = `<div class="info-box">Tracking is on for ${d.configured.map(c => c.label).join(', ')}. The first answers arrive after the next daily run; all ${d.totals.promptsTracked} questions are covered within a week.</div>`;
+                return;
+            }
+            const errNote = d.recentErrors.length ? `<div class="error" style="font-size:13px">Recent failed questions: ${d.recentErrors.map(e => `${esc(e.p)} on ${esc(e.d)}: ${esc(e.err)}`).join(' · ')}</div>` : '';
+            msg.innerHTML = errNote;
+
+            const ranks = d.byProvider.filter(p => p.avgRank).map(p => p.avgRank);
+            const avgRank = ranks.length ? ranks.reduce((a, b) => a + b, 0) / ranks.length : null;
+            const updated = d.updated ? new Date(d.updated).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '–';
+            document.getElementById('llmCards').innerHTML = [
+                cardHtml('ai', 'bot', 'Named in AI Answers', pct1(d.totals.mentionRate), `<div class="sub-metric">Share of the latest answers that mention BuyAnyInsurance</div>`),
+                cardHtml('ai', 'link', 'Linked as a Source', pct1(d.totals.citationRate), `<div class="sub-metric">Share of answers citing a buyanyinsurance.ae page</div>`),
+                cardHtml('ai', 'target', 'Average Rank When Named', avgRank ? `#${avgRank.toFixed(1)}` : '–', `<div class="sub-metric">Order among the insurance sites each answer names (1 = named first)</div>`),
+                cardHtml('ai', 'search', 'Questions Tracked', int(d.totals.promptsTracked), `<div class="sub-metric"><strong>Assistants:</strong> ${d.configured.map(c => c.label).join(', ')}<br><strong>Last run:</strong> ${updated}</div>`)
+            ].join('');
+
+            const charts = document.getElementById('llmCharts');
+            llmChartObjs.push(new Chart(chartBox(charts, 'llmByProv', 'Named and Linked, by Assistant (%)'), {
+                type: 'bar',
+                data: { labels: d.byProvider.map(p => p.label), datasets: [
+                    { label: 'Named us', data: d.byProvider.map(p => p.mentionRate), backgroundColor: 'rgba(55, 65, 81, 0.75)', borderColor: '#374151', borderWidth: 2 },
+                    { label: 'Linked to us', data: d.byProvider.map(p => p.citationRate), backgroundColor: 'rgba(10, 147, 115, 0.65)', borderColor: '#0A9373', borderWidth: 2 }
+                ] },
+                options: barOptions(v => `${Math.round(v)}%`, { scales: { x: { grid: { display: false } }, y: { beginAtZero: true, max: 100, ticks: { callback: v => `${v}%` } } } }),
+                plugins: [valueLabelsPlugin]
+            }));
+
+            if (d.weekly.length > 1) {
+                const labels = d.weekly.map(w => new Date(w.week + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+                llmChartObjs.push(new Chart(chartBox(charts, 'llmWeekly', 'How Often Each Assistant Names Us, Week by Week (%)'), {
+                    type: 'line',
+                    data: { labels, datasets: d.configured.map(c => ({
+                        label: c.label, data: d.weekly.map(w => w.providers[c.id] ? w.providers[c.id].mentionRate : null),
+                        borderColor: AI_COLORS[c.id], backgroundColor: AI_COLORS[c.id], tension: 0.3, spanGaps: true
+                    })) },
+                    options: { responsive: true, interaction: { mode: 'index', intersect: false },
+                        scales: { x: { grid: { display: false } }, y: { beginAtZero: true, max: 100, grid: { color: '#f0f0f0' }, ticks: { callback: v => `${v}%` } } } }
+                }));
+            }
+
+            const sov = d.shareOfVoice.slice(0, 8);
+            llmChartObjs.push(new Chart(chartBox(charts, 'llmSov', 'Insurance Sites Named in AI Answers', 'Number of latest answers that name each site. Shows who AI assistants recommend instead of us.'), {
+                type: 'bar',
+                data: { labels: sov.map(s => s.name), datasets: [{ label: 'Answers naming the site', data: sov.map(s => s.count),
+                    backgroundColor: sov.map(s => s.ours ? 'rgba(10, 147, 115, 0.8)' : 'rgba(156, 163, 175, 0.6)'), borderWidth: 0 }] },
+                options: barOptions(null, { plugins: { legend: { display: false }, valueLabels: { format: v => v.toLocaleString() } } }), plugins: [valueLabelsPlugin]
+            }));
+
+            if (d.topDomains.length) {
+                const dom = d.topDomains.slice(0, 10);
+                llmChartObjs.push(new Chart(chartBox(charts, 'llmDomains', 'Websites AI Assistants Cite Most', 'Getting mentioned on these sites is the most direct way into AI answers.'), {
+                    type: 'bar',
+                    data: { labels: dom.map(x => x.host), datasets: [{ label: 'Answers citing the site', data: dom.map(x => x.count),
+                        backgroundColor: dom.map(x => /buyanyinsurance/.test(x.host) ? 'rgba(10, 147, 115, 0.8)' : 'rgba(102, 126, 234, 0.6)'), borderWidth: 0 }] },
+                    options: barOptions(null, { plugins: { legend: { display: false }, valueLabels: { format: v => v.toLocaleString() } } }), plugins: [valueLabelsPlugin]
+                }));
+            }
+
+            // Question by question: latest answer from each assistant
+            const box = document.getElementById('llmPrompts');
+            box.style.display = '';
+            const cell = r => {
+                if (!r) return '<td class="llm-cell llm-no" title="Not asked yet">·</td>';
+                const comp = (r.comp || []).length ? `Also named: ${r.comp.join(', ')}` : 'No competitors named';
+                const title = `${r.m ? `Named us${r.r ? ` (#${r.r})` : ''}` : 'Did not name us'}${r.c ? ', linked to us' : ''}. ${comp}. Asked ${r.d}.`;
+                if (r.c) return `<td class="llm-cell llm-cited" title="${esc(title)}">✓ link${r.r ? ` #${r.r}` : ''}</td>`;
+                if (r.m) return `<td class="llm-cell llm-yes" title="${esc(title)}">✓${r.r ? ` #${r.r}` : ''}</td>`;
+                return `<td class="llm-cell llm-no" title="${esc(title)}">✗</td>`;
+            };
+            box.innerHTML = `<h3>Question by Question</h3>
+                <p class="data-note" style="margin:-12px 0 14px">✓ = named us, ✓ link = named and linked to our site, #n = our place among the sites named, ✗ = not named. Hover a cell to see which competitors were named.</p>
+                <table><thead><tr><th>Question</th><th>Topic</th>${d.configured.map(c => `<th class="llm-cell">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${
+                    d.prompts.map(p => `<tr><td class="llm-prompt" dir="${p.lang === 'ar' ? 'rtl' : 'ltr'}">${esc(p.text)}</td><td><span class="tag">${p.lang.toUpperCase()}</span>${esc(p.topic)}</td>${d.configured.map(c => cell(p.results[c.id])).join('')}</tr>`).join('')
+                }</tbody></table>`;
         }
 
         // Check authentication on page load

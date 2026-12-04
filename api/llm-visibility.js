@@ -1,0 +1,238 @@
+/**
+ * AI search visibility: does ChatGPT / Perplexity / Gemini / Claude mention or cite BuyAnyInsurance?
+ *
+ * GET  /api/llm-visibility            -> summary for the dashboard (no secrets, read-only)
+ * GET  /api/llm-visibility?run=1      -> runs today's slice of prompts (Vercel cron, needs
+ *                                        "Authorization: Bearer <CRON_SECRET>", which Vercel cron sends)
+ *      &slice=0..6                    -> run a chosen slice instead (manual backfill)
+ *
+ * Prompts are split into 7 daily slices so each run stays well inside the 60 s function limit;
+ * every prompt is asked once a week on each assistant that has an API key set.
+ * Keys (any subset): OPENAI_API_KEY, PERPLEXITY_API_KEY, GEMINI_API_KEY, ANTHROPIC_API_KEY.
+ */
+const { PROMPTS, BRAND, COMPETITORS } = require('../lib/llm-prompts');
+const { readJson, writeJson } = require('../lib/json-store');
+
+const STORE = 'llm-visibility';
+const SLICES = 7;
+const KEEP_DAYS = 400;
+const CALL_TIMEOUT_MS = 45000;
+
+const PROVIDERS = {
+  chatgpt: {
+    label: 'ChatGPT', key: 'OPENAI_API_KEY',
+    async ask(prompt, key) {
+      const data = await post('https://api.openai.com/v1/responses', { Authorization: `Bearer ${key}` }, {
+        model: process.env.OPENAI_MODEL || 'gpt-5.5',
+        tools: [{ type: 'web_search', user_location: { type: 'approximate', country: 'AE', city: 'Dubai' } }],
+        input: prompt,
+      });
+      let text = '';
+      const urls = [];
+      (data.output || []).filter((o) => o.type === 'message').forEach((m) => (m.content || []).forEach((c) => {
+        if (c.text) text += c.text;
+        (c.annotations || []).forEach((a) => a.url && urls.push(a.url));
+      }));
+      return { text, urls };
+    },
+  },
+  perplexity: {
+    label: 'Perplexity', key: 'PERPLEXITY_API_KEY',
+    async ask(prompt, key) {
+      const data = await post('https://api.perplexity.ai/chat/completions', { Authorization: `Bearer ${key}` }, {
+        model: process.env.PERPLEXITY_MODEL || 'sonar',
+        messages: [{ role: 'user', content: prompt }],
+      });
+      const text = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+      const urls = [...(data.citations || []), ...((data.search_results || []).map((s) => s.url))].filter(Boolean);
+      return { text, urls };
+    },
+  },
+  gemini: {
+    label: 'Gemini', key: 'GEMINI_API_KEY',
+    async ask(prompt, key) {
+      const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+      const data = await post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key }, {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        tools: [{ google_search: {} }],
+      });
+      const cand = (data.candidates || [])[0] || {};
+      const text = ((cand.content && cand.content.parts) || []).map((p) => p.text || '').join('');
+      // Grounding links are Google redirect URLs; the chunk title holds the site's domain
+      const urls = (((cand.groundingMetadata || {}).groundingChunks) || [])
+        .map((c) => c.web && (c.web.title && /\./.test(c.web.title) ? `https://${c.web.title}` : c.web.uri)).filter(Boolean);
+      return { text, urls };
+    },
+  },
+  claude: {
+    label: 'Claude', key: 'ANTHROPIC_API_KEY',
+    async ask(prompt, key) {
+      const data = await post('https://api.anthropic.com/v1/messages', { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, {
+        model: process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5',
+        max_tokens: 1500,
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', country: 'AE', city: 'Dubai', timezone: 'Asia/Dubai' } }],
+        messages: [{ role: 'user', content: prompt }],
+      });
+      let text = '';
+      const urls = [];
+      (data.content || []).forEach((b) => {
+        if (b.type === 'text') {
+          text += b.text;
+          (b.citations || []).forEach((c) => c.url && urls.push(c.url));
+        }
+      });
+      return { text, urls };
+    },
+  },
+};
+
+async function post(url, headers, body) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), CALL_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal: ctrl.signal });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data.error && (data.error.message || data.error.type)) || `HTTP ${res.status}`);
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch (e) { return ''; } };
+
+// Mentioned, cited, rank among brands named, competitors named, cited domains
+function analyse(text, urls) {
+  const hosts = [...new Set(urls.map(hostOf).filter(Boolean))];
+  const firstAt = (re) => { const m = re.exec(text); return m ? m.index : -1; };
+  const brands = [{ name: BRAND.name, at: firstAt(BRAND.text), cited: hosts.some((h) => BRAND.host.test(h)) },
+    ...COMPETITORS.map((c) => ({ name: c.name, at: firstAt(c.text), cited: hosts.some((h) => c.host.test(h)) }))];
+  const named = brands.filter((b) => b.at >= 0 || b.cited).sort((a, b) => (a.at < 0 ? 1e9 : a.at) - (b.at < 0 ? 1e9 : b.at));
+  const ours = brands[0];
+  return {
+    m: ours.at >= 0,
+    c: ours.cited,
+    r: named.findIndex((b) => b.name === BRAND.name) + 1 || null,
+    n: named.length,
+    comp: brands.slice(1).filter((b) => b.at >= 0 || b.cited).map((b) => b.name),
+    hosts: hosts.slice(0, 10),
+    len: text.length,
+  };
+}
+
+const dayNumber = (d) => Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86400000);
+
+async function runSlice(slice) {
+  const providers = Object.entries(PROVIDERS).filter(([, p]) => process.env[p.key]);
+  if (!providers.length) return { ran: 0, message: 'No AI API keys set' };
+  const prompts = PROMPTS.filter((_, i) => i % SLICES === slice);
+  const date = new Date().toISOString().slice(0, 10);
+
+  const jobs = [];
+  prompts.forEach((pr) => providers.forEach(([id, p]) => jobs.push({ pr, id, p })));
+  const results = await Promise.all(jobs.map(async ({ pr, id, p }) => {
+    try {
+      const { text, urls } = await p.ask(pr.text, process.env[p.key]);
+      return { d: date, p: id, id: pr.id, ...analyse(text, urls) };
+    } catch (e) {
+      return { d: date, p: id, id: pr.id, err: String(e.message || e).slice(0, 200) };
+    }
+  }));
+
+  const store = (await readJson(STORE)) || { runs: [] };
+  const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
+  // Replace same-day results for the same prompt and assistant (re-runs), drop old history
+  const fresh = new Set(results.map((r) => `${r.d}|${r.p}|${r.id}`));
+  store.runs = store.runs.filter((r) => r.d >= cutoff && !fresh.has(`${r.d}|${r.p}|${r.id}`)).concat(results);
+  store.updated = new Date().toISOString();
+  await writeJson(STORE, store);
+  return { ran: results.length, failed: results.filter((r) => r.err).length, slice, prompts: prompts.map((p) => p.id) };
+}
+
+// Monday of the week (UTC) a date falls in
+function weekOf(d) {
+  const t = new Date(`${d}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7));
+  return t.toISOString().slice(0, 10);
+}
+
+function summarise(store) {
+  const runs = ((store && store.runs) || []).filter((r) => !r.err);
+  const configured = Object.entries(PROVIDERS).filter(([, p]) => process.env[p.key]).map(([id, p]) => ({ id, label: p.label }));
+  const providerLabels = Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, p.label]));
+
+  // Latest answer per prompt and assistant
+  const latest = {};
+  runs.forEach((r) => { const k = `${r.id}|${r.p}`; if (!latest[k] || latest[k].d <= r.d) latest[k] = r; });
+  const latestRuns = Object.values(latest);
+
+  const rate = (list, f) => (list.length ? (list.filter(f).length / list.length) * 100 : null);
+  const byProvider = configured.map(({ id, label }) => {
+    const l = latestRuns.filter((r) => r.p === id);
+    return { id, label, answers: l.length, mentionRate: rate(l, (r) => r.m), citationRate: rate(l, (r) => r.c), avgRank: avg(l.filter((r) => r.r).map((r) => r.r)) };
+  });
+
+  // Weekly mention and citation rate per assistant
+  const weeks = {};
+  runs.forEach((r) => {
+    const w = weekOf(r.d);
+    weeks[w] = weeks[w] || {};
+    (weeks[w][r.p] = weeks[w][r.p] || []).push(r);
+  });
+  const weekly = Object.keys(weeks).sort().slice(-12).map((w) => ({
+    week: w,
+    providers: Object.fromEntries(Object.entries(weeks[w]).map(([p, l]) => [p, { mentionRate: rate(l, (r) => r.m), citationRate: rate(l, (r) => r.c), answers: l.length }])),
+    all: { mentionRate: rate(Object.values(weeks[w]).flat(), (r) => r.m), citationRate: rate(Object.values(weeks[w]).flat(), (r) => r.c) },
+  }));
+
+  // Share of voice in the latest answers: how often each brand is named
+  const sov = [{ name: BRAND.name, count: latestRuns.filter((r) => r.m || r.c).length, ours: true }]
+    .concat(COMPETITORS.map((c) => ({ name: c.name, count: latestRuns.filter((r) => (r.comp || []).includes(c.name)).length })))
+    .filter((x) => x.count > 0 || x.ours).sort((a, b) => b.count - a.count);
+
+  const domains = {};
+  latestRuns.forEach((r) => (r.hosts || []).forEach((h) => { domains[h] = (domains[h] || 0) + 1; }));
+  const topDomains = Object.entries(domains).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([host, count]) => ({ host, count }));
+
+  const prompts = PROMPTS.map((pr) => ({
+    id: pr.id, lang: pr.lang, topic: pr.topic, text: pr.text,
+    results: Object.fromEntries(configured.map(({ id }) => {
+      const r = latest[`${pr.id}|${id}`];
+      return [id, r ? { m: r.m, c: r.c, r: r.r, d: r.d, comp: r.comp } : null];
+    })),
+  }));
+
+  const errors = ((store && store.runs) || []).filter((r) => r.err).slice(-5).map((r) => ({ d: r.d, p: providerLabels[r.p] || r.p, err: r.err }));
+  return {
+    success: true,
+    configured,
+    updated: store && store.updated,
+    totals: { answers: latestRuns.length, mentionRate: rate(latestRuns, (r) => r.m), citationRate: rate(latestRuns, (r) => r.c), promptsTracked: PROMPTS.length },
+    byProvider, weekly, shareOfVoice: sov, topDomains, prompts, recentErrors: errors,
+  };
+}
+
+function avg(list) { return list.length ? list.reduce((a, b) => a + b, 0) / list.length : null; }
+
+module.exports = async function handler(req, res) {
+  const q = req.query || {};
+  if (q.run) {
+    const secret = process.env.CRON_SECRET;
+    if (!secret || req.headers.authorization !== `Bearer ${secret}`) {
+      return res.status(401).json({ success: false, message: 'Not authorised' });
+    }
+    const slice = q.slice !== undefined ? Number(q.slice) % SLICES : dayNumber(new Date()) % SLICES;
+    try {
+      return res.status(200).json({ success: true, ...(await runSlice(slice)) });
+    } catch (e) {
+      return res.status(500).json({ success: false, message: e.message });
+    }
+  }
+  try {
+    const store = await readJson(STORE);
+    res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=3600');
+    return res.status(200).json(summarise(store));
+  } catch (e) {
+    return res.status(500).json({ success: false, message: e.message });
+  }
+};
