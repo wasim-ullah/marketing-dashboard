@@ -13,7 +13,10 @@ const MODEL = process.env.ASK_MODEL || 'claude-sonnet-5-5';
 const MAX_QUESTION = 1000;
 const MAX_CONTEXT = 250000; // characters of JSON
 const MAX_HISTORY = 6;
-const CALL_TIMEOUT_MS = 50000;
+const CALL_TIMEOUT_MS = 110000;
+// Claude thinks before answering, and that thinking counts toward max_tokens, so this has to
+// leave plenty of room for the answer itself (answers are kept short by the instructions)
+const MAX_TOKENS = 8000;
 
 // Light per-instance rate limit so a stuck script can't run up the API bill
 const RATE_WINDOW_MS = 10 * 60 * 1000;
@@ -93,7 +96,7 @@ module.exports = async function handler(req, res) {
   const dateLine = /^\d{4}-\d{2}-\d{2}$/.test(today || '') ? `Today is ${today}.` : '';
   const body = {
     model: MODEL,
-    max_tokens: 1200,
+    max_tokens: MAX_TOKENS,
     system: [
       { type: 'text', text: `${INSTRUCTIONS}\n${dateLine}` },
       // Cached so follow-up questions on the same data are cheaper and faster
@@ -119,9 +122,18 @@ module.exports = async function handler(req, res) {
         : `The AI couldn't answer (${(data.error && data.error.message) || `HTTP ${r.status}`}).`;
       return res.status(200).json({ success: false, message: msg });
     }
-    const answer = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-    console.log('[ask]', JSON.stringify({ q: q.slice(0, 120), usage: data.usage }));
-    return res.status(200).json({ success: true, answer: answer || 'No answer came back. Please try rephrasing.' });
+    let answer = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+    console.log('[ask]', JSON.stringify({ q: q.slice(0, 120), stop: data.stop_reason, usage: data.usage }));
+    if (data.stop_reason === 'max_tokens') {
+      if (!answer) {
+        return res.status(200).json({ success: false, message: 'That question needed more working than one answer allows. Try splitting it into smaller questions.' });
+      }
+      answer += '\n\n(Answer cut short. Ask a follow-up for the rest.)';
+    }
+    if (!answer) {
+      return res.status(200).json({ success: false, message: data.stop_reason === 'refusal' ? 'The AI declined to answer that.' : 'No answer came back. Please try rephrasing.' });
+    }
+    return res.status(200).json({ success: true, answer });
   } catch (e) {
     const msg = e.name === 'AbortError' ? 'The AI took too long to answer. Please try again.' : `The AI couldn't answer (${e.message}).`;
     return res.status(200).json({ success: false, message: msg });
