@@ -32,7 +32,7 @@ Optional overrides: `GSC_SITE_URL` (default `sc-domain:buyanyinsurance.ae`), `GA
 
 1. Create API keys for the assistants you want tracked (any subset):
    - ChatGPT: platform.openai.com → API keys → `OPENAI_API_KEY`
-   - Perplexity: perplexity.ai → Settings → API → `PERPLEXITY_API_KEY`
+   - Perplexity (off for now, no key set; add the key later to switch it on): perplexity.ai → Settings → API → `PERPLEXITY_API_KEY`
    - Gemini: aistudio.google.com → Get API key → `GEMINI_API_KEY`
    - Claude: console.anthropic.com → API keys → `ANTHROPIC_API_KEY`
 2. Add a `CRON_SECRET` env var: any long random string (e.g. from a password generator).
@@ -70,3 +70,15 @@ competitor list. Keep each question's `id` unchanged so its history lines up; ad
 - **Named / linked / rank**: from each assistant's latest answer to each question. Rank is our
   position among the insurance sites the answer names (1 = named first).
 - Search Console runs about 2 days behind. The blog started sending data to GA4 on 4 Dec 2026.
+
+## Ask the data (floating question bar)
+
+The bar at the bottom centre of the dashboard (press `/` to jump to it) answers questions about the
+figures loaded on the page: the selected date range and the period before it, campaign rows, ad
+spend, the trend charts, organic search and AI visibility. The page sends those figures with each
+question to `api/ask.js`, which asks Claude using `ANTHROPIC_API_KEY` (the same key as AI tracking).
+
+- Model: `claude-sonnet-5-5` by default; change it with `ASK_MODEL`.
+- Follow-up questions remember the last 6 answers in the same browser tab; **Clear** starts over.
+- Each server instance allows 40 questions per 10 minutes per visitor, so a stuck script can't run
+  up the bill. The data is sent with prompt caching, so follow-ups on the same data cost less.

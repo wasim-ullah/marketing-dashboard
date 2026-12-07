@@ -443,6 +443,71 @@
                 grid-template-columns: 1fr;
             }
         }
+
+        /* Ask the data: floating question bar (bottom centre) */
+        .dashboard-container.active { padding-bottom: 130px; }
+        .ask-dock {
+            position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+            width: min(760px, calc(100vw - 32px)); z-index: 1000;
+        }
+        .ask-bar {
+            display: flex; align-items: center; gap: 10px; background: #fff;
+            border: 1px solid #e5e7eb; border-radius: 999px; padding: 7px 7px 7px 18px;
+            box-shadow: 0 10px 30px rgba(17, 24, 39, 0.18), 0 2px 6px rgba(17, 24, 39, 0.08);
+            transition: box-shadow 0.2s, border-color 0.2s;
+        }
+        .ask-bar:focus-within { border-color: #667eea; box-shadow: 0 10px 30px rgba(102, 126, 234, 0.28), 0 0 0 3px rgba(102, 126, 234, 0.15); }
+        .ask-icon { color: #667eea; flex-shrink: 0; display: flex; }
+        .ask-bar input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 15px; color: #1f2937; font-family: inherit; }
+        .ask-bar input::placeholder { color: #9ca3af; }
+        .ask-hint { font-size: 11px; color: #9ca3af; border: 1px solid #e5e7eb; border-radius: 4px; padding: 1px 6px; flex-shrink: 0; }
+        .ask-bar:focus-within .ask-hint { display: none; }
+        .ask-send {
+            width: 38px; height: 38px; border-radius: 50%; border: none; flex-shrink: 0; cursor: pointer;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: #fff;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .ask-send:disabled { opacity: 0.45; cursor: default; }
+        .ask-panel {
+            display: flex; flex-direction: column; max-height: min(60vh, 560px); margin-bottom: 10px;
+            background: #fff; border: 1px solid #e5e7eb; border-radius: 16px;
+            box-shadow: 0 16px 40px rgba(17, 24, 39, 0.2);
+        }
+        .ask-panel[hidden], .ask-suggest[hidden] { display: none; }
+        .ask-panel-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px 10px 16px; border-bottom: 1px solid #f0f0f0; }
+        .ask-panel-head strong { color: #1f2937; font-size: 14px; }
+        .ask-panel-head button { background: none; border: none; cursor: pointer; color: #6b7280; font-size: 13px; padding: 5px 9px; border-radius: 6px; font-family: inherit; }
+        .ask-panel-head button:hover { background: #f3f4f6; color: #111827; }
+        .ask-thread { overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+        .ask-q {
+            align-self: flex-end; max-width: 85%; background: #667eea; color: #fff; padding: 9px 14px;
+            border-radius: 14px 14px 4px 14px; font-size: 14px; line-height: 1.5; white-space: pre-wrap;
+        }
+        .ask-a {
+            align-self: flex-start; max-width: 94%; background: #f6f7fb; color: #1f2937; padding: 12px 16px;
+            border-radius: 14px 14px 14px 4px; font-size: 14px; line-height: 1.6;
+        }
+        .ask-a p { margin: 0 0 8px; }
+        .ask-a p:last-child { margin-bottom: 0; }
+        .ask-a ul, .ask-a ol { margin: 4px 0 8px 20px; }
+        .ask-a li { margin-bottom: 4px; }
+        .ask-a code { background: #e5e7eb; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+        .ask-a.ask-error { background: #fef2f2; color: #991b1b; }
+        .ask-a.ask-pending { color: #6b7280; display: flex; align-items: center; gap: 10px; }
+        .ask-dots { display: inline-flex; gap: 4px; }
+        .ask-dots i { width: 6px; height: 6px; border-radius: 50%; background: #667eea; animation: askBlink 1.2s infinite ease-in-out; }
+        .ask-dots i:nth-child(2) { animation-delay: 0.2s; }
+        .ask-dots i:nth-child(3) { animation-delay: 0.4s; }
+        @keyframes askBlink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+        @media (prefers-reduced-motion: reduce) { .ask-dots i { animation: none; opacity: 0.7; } }
+        .ask-foot { font-size: 12px; color: #6b7280; padding: 9px 16px; border-top: 1px solid #f0f0f0; line-height: 1.5; }
+        .ask-suggest { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 10px; }
+        .ask-chip {
+            background: #fff; border: 1px solid #e5e7eb; border-radius: 999px; padding: 7px 14px; font-size: 13px;
+            color: #374151; cursor: pointer; font-family: inherit; box-shadow: 0 4px 12px rgba(17, 24, 39, 0.08);
+        }
+        .ask-chip:hover { border-color: #667eea; color: #667eea; }
+        @media (max-width: 768px) { .ask-hint { display: none; } .ask-bar input { font-size: 16px; } }
     </style>
 </head>
 <body>
@@ -546,7 +611,7 @@
         <div class="subhead">
             <div>
                 <h3>AI Assistant Visibility</h3>
-                <small>The same customer questions are asked to ChatGPT, Perplexity, Gemini and Claude every week. Shows whether they name BuyAnyInsurance, link to us, and which competitors they name instead. Doesn't follow the date range above.</small>
+                <small>The same customer questions are asked to <span id="llmAssistants">ChatGPT, Gemini and Claude</span> every week. Shows whether they name BuyAnyInsurance, link to us, and which competitors they name instead. Doesn't follow the date range above.</small>
             </div>
         </div>
         <div id="llmMessage"></div>
@@ -558,6 +623,28 @@
         <div class="section-title"><span>Combined Performance</span><small>Paid and unpaid together</small></div>
         <div id="kpiCards" class="kpi-grid"></div>
         <div id="platformContainer" class="table-container"></div>
+
+        <!-- Ask the data: floating question bar -->
+        <div id="askDock" class="ask-dock">
+            <div id="askPanel" class="ask-panel" hidden>
+                <div class="ask-panel-head">
+                    <strong>Ask the data</strong>
+                    <div>
+                        <button type="button" onclick="askClear()">Clear</button>
+                        <button type="button" onclick="askOpen(false)" aria-label="Close">✕</button>
+                    </div>
+                </div>
+                <div id="askThread" class="ask-thread" aria-live="polite"></div>
+                <div id="askFoot" class="ask-foot"></div>
+            </div>
+            <div id="askSuggest" class="ask-suggest" hidden></div>
+            <form id="askForm" class="ask-bar" autocomplete="off">
+                <span class="ask-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" /><path d="M20 3v4" /><path d="M22 5h-4" /></svg></span>
+                <input id="askInput" type="text" maxlength="1000" dir="auto" placeholder="Ask anything about this data…" aria-label="Ask a question about the dashboard data">
+                <span class="ask-hint" aria-hidden="true">/</span>
+                <button id="askSend" class="ask-send" type="submit" aria-label="Ask"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></svg></button>
+            </form>
+        </div>
     </div>
 
     <script>
@@ -610,6 +697,7 @@
 
         function logout() {
             sessionStorage.removeItem('authenticated');
+            if (typeof askItems !== 'undefined') { askItems = []; askOpen(false); }
             document.getElementById('dashboardContainer').classList.remove('active');
             document.getElementById('loginContainer').classList.add('active');
             document.getElementById('username').value = '';
@@ -915,6 +1003,7 @@
                 // Written summary
                 const prevStats = prev ? periodStats(transformApiResponse(prev.api), prev.ads) : null;
                 renderSummary(periodStats(metrics, ads), prevStats, range, prev ? prev.range : null, ads);
+                askCaptureMain(metrics, ads, range, prev, prevStats);
 
                 // Paid
                 renderPaidCards(comparison, !!ads, aggregate(paidRows.filter(m => !platformOf(m))), paidRows.filter(m => !platformOf(m)));
@@ -1401,6 +1490,7 @@
         ];
 
         function renderTrendCharts(periods, points) {
+            ASK_DATA.trends[trendGranularity === 'month' ? 'monthly' : 'weekly'] = periods.map((p, i) => askTrendRow(p, points[i]));
             trendChartObjs.forEach(c => c.destroy());
             trendChartObjs = [];
             const box = document.getElementById('trendCharts');
@@ -1941,6 +2031,7 @@
             document.getElementById('organicSegments').style.display = 'none';
 
             if (data.setupNeeded) {
+                ASK_DATA.organic = { status: 'Search Console and GA4 are not connected' };
                 msg.innerHTML = `<div class="info-box"><strong>Search Console and GA4 aren't connected yet.</strong>
                     <ol><li>Create a Google Cloud service account and download its JSON key.</li>
                     <li>Add its email as a user in Search Console (buyanyinsurance.ae) and as a Viewer in GA4 (property 352139705).</li>
@@ -1951,6 +2042,7 @@
             const errs = Object.entries(data.errors || {}).map(([k, v]) => `${k === 'gsc' ? 'Search Console' : 'GA4'}: ${esc(v)}`);
             msg.innerHTML = errs.length ? `<div class="error">Some organic data couldn't load. ${errs.join(' · ')}</div>` : '';
             try {
+                ASK_DATA.organic = { range: { from: dateFrom, to: dateTo }, ...data };
                 renderOrganic(data.gsc, data.ga4);
             } catch (e) {
                 msg.innerHTML += `<div class="error">Couldn't draw the organic section: ${esc(e.message)}</div>`;
@@ -2096,14 +2188,20 @@
         }
 
         function renderLlm(d) {
+            ASK_DATA.aiVisibility = d;
             const msg = document.getElementById('llmMessage');
             llmChartObjs.forEach(c => c.destroy());
             llmChartObjs = [];
             ['llmCards', 'llmCharts', 'llmPrompts'].forEach(id => { document.getElementById(id).innerHTML = ''; });
             document.getElementById('llmPrompts').style.display = 'none';
 
+            // Name only the assistants that have an API key set (Perplexity is off until PERPLEXITY_API_KEY is added)
+            if (d.configured.length) {
+                const names = d.configured.map(c => c.label);
+                document.getElementById('llmAssistants').textContent = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+            }
             if (!d.configured.length) {
-                msg.innerHTML = `<div class="info-box"><strong>AI assistant tracking isn't switched on yet.</strong> Add one or more of <code>OPENAI_API_KEY</code>, <code>PERPLEXITY_API_KEY</code>, <code>GEMINI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> and a <code>CRON_SECRET</code> in Vercel. A daily job then asks ${d.totals.promptsTracked} customer questions across the week. See <code>docs/ORGANIC-AI-SETUP.md</code>.</div>`;
+                msg.innerHTML = `<div class="info-box"><strong>AI assistant tracking isn't switched on yet.</strong> Add one or more of <code>OPENAI_API_KEY</code>, <code>GEMINI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> and a <code>CRON_SECRET</code> in Vercel. A daily job then asks ${d.totals.promptsTracked} customer questions across the week. See <code>docs/ORGANIC-AI-SETUP.md</code>.</div>`;
                 return;
             }
             if (!d.totals.answers) {
@@ -2182,6 +2280,200 @@
                     d.prompts.map(p => `<tr><td class="llm-prompt" dir="${p.lang === 'ar' ? 'rtl' : 'ltr'}">${esc(p.text)}</td><td><span class="tag">${p.lang.toUpperCase()}</span>${esc(p.topic)}</td>${d.configured.map(c => cell(p.results[c.id])).join('')}</tr>`).join('')
                 }</tbody></table>`;
         }
+
+        // ---- Ask the data: floating question bar ----
+        // Each section records the figures it shows in ASK_DATA; a question is sent to /api/ask
+        // together with them, so answers use exactly what's loaded on the page.
+        const ASK_DATA = { main: null, trends: {}, organic: null, aiVisibility: null };
+        const ASK_SUGGESTIONS = [
+            'Which paid channel gave the best return this period?',
+            'What changed most compared with the previous period?',
+            'Summarise the monthly trends in 3 bullets',
+            'Which blog pages bring the most Google clicks?'
+        ];
+        const ASK_MAX_CONTEXT = 240000;
+        let askItems = [];
+        let askBusy = false;
+
+        function askCaptureMain(metrics, ads, range, prev, prevStats) {
+            // Campaign-level Skye rows, with numbers as numbers and internal fields dropped
+            const row = m => {
+                const out = { paid: isPaid(m), platform: platformOf(m) };
+                Object.entries(m).forEach(([k, v]) => {
+                    if (k.startsWith('_') || v === null || v === undefined || v === '') return;
+                    if (['comp_sales', 'tpl_sales', 'comp_rev', 'tpl_rev'].includes(k) && !m._hasCarSplit) return;
+                    out[k] = typeof v === 'string' && /^-?[\d,]*\.?\d+$/.test(v) ? formatNumber(v) : v;
+                });
+                return out;
+            };
+            const adPlatforms = {};
+            AD_PLATFORMS.forEach(p => {
+                if (!ads) { adPlatforms[p.key] = { error: 'Ad spend could not be loaded' }; return; }
+                const acct = ads[p.key + 'Account'] || {};
+                adPlatforms[p.key] = {
+                    spend: ads.spend ? ads.spend[p.key] : null,
+                    error: (ads.errors && ads.errors[p.key]) || undefined,
+                    account: { name: acct.name, currency: acct.currency, updatedAt: acct.updatedAt, note: acct.note },
+                    campaigns: (ads.campaigns && ads.campaigns[p.key + '_campaigns']) || {}
+                };
+            });
+            ASK_DATA.main = {
+                selectedRange: range,
+                previousRange: prev ? prev.range : null,
+                current: periodStats(metrics, ads),
+                previous: prevStats,
+                skyeRows: metrics.map(row),
+                adPlatforms
+            };
+        }
+
+        function askTrendRow(p, t) {
+            const base = { period: p.label.replace('*', ''), from: p.from, to: p.to, partial: !!p.partial };
+            if (!t || t.failed) return { ...base, error: 'Could not be loaded' };
+            const pick = x => ({ spend: x.spend ?? null, leads: x.leads, sales: x.sales, revenue: x.revenue, baiSplit: x.baiSplit });
+            return {
+                ...base,
+                paid: { ...pick(t.paid), spend: t.anySpend ? t.paid.spend : null },
+                unpaid: { leads: t.unpaid.leads, sales: t.unpaid.sales, revenue: t.unpaid.revenue, baiSplit: t.unpaid.baiSplit },
+                channels: Object.fromEntries(AD_PLATFORMS.map(pl => [pl.key, pick(t.platforms[pl.key])])),
+                noSpendDataFor: t.gaps.length ? t.gaps : undefined
+            };
+        }
+
+        // Numbers rounded to 2 decimals keep the payload small without changing any answer
+        const askRound = (k, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : v;
+
+        function askContext() {
+            const ctx = {
+                main: ASK_DATA.main || 'Still loading',
+                trends: Object.keys(ASK_DATA.trends).length ? ASK_DATA.trends : 'Still loading',
+                organic: ASK_DATA.organic || 'Still loading',
+                aiVisibility: ASK_DATA.aiVisibility || 'Still loading'
+            };
+            // Trim the bulkiest parts if the page holds a very long date range
+            const size = () => JSON.stringify(ctx, askRound).length;
+            if (size() > ASK_MAX_CONTEXT && ctx.main.skyeRows) {
+                ctx.main = { ...ctx.main, skyeRows: [...ctx.main.skyeRows].sort((a, b) => (b.total_leads || 0) - (a.total_leads || 0)).slice(0, 150), note: 'Only the 150 rows with the most leads are included' };
+            }
+            if (size() > ASK_MAX_CONTEXT && ctx.trends.weekly) ctx.trends = { ...ctx.trends, weekly: undefined };
+            return ctx;
+        }
+
+        // Minimal, safe Markdown: escape everything, then allow **bold**, `code` and bullet/numbered lists
+        function askMarkdown(text) {
+            const inline = s => s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+            let html = '', list = null;
+            const close = () => { if (list) { html += `</${list}>`; list = null; } };
+            esc(text).split('\n').forEach(raw => {
+                const line = raw.trim();
+                let m;
+                if (!line) { close(); return; }
+                if ((m = line.match(/^[-*•]\s+(.*)/))) {
+                    if (list !== 'ul') { close(); html += '<ul>'; list = 'ul'; }
+                    html += `<li>${inline(m[1])}</li>`;
+                } else if ((m = line.match(/^\d+[.)]\s+(.*)/))) {
+                    if (list !== 'ol') { close(); html += '<ol>'; list = 'ol'; }
+                    html += `<li>${inline(m[1])}</li>`;
+                } else if ((m = line.match(/^#{1,6}\s+(.*)/))) {
+                    close();
+                    html += `<p><strong>${inline(m[1])}</strong></p>`;
+                } else {
+                    close();
+                    html += `<p>${inline(line)}</p>`;
+                }
+            });
+            close();
+            return html;
+        }
+
+        function askRenderThread() {
+            const box = document.getElementById('askThread');
+            box.innerHTML = askItems.map(it => {
+                const q = `<div class="ask-q" dir="auto">${esc(it.q)}</div>`;
+                if (it.pending) return q + '<div class="ask-a ask-pending"><span class="ask-dots"><i></i><i></i><i></i></span>Looking at the numbers…</div>';
+                if (it.error) return q + `<div class="ask-a ask-error">${esc(it.error)}</div>`;
+                return q + `<div class="ask-a" dir="auto">${askMarkdown(it.a)}</div>`;
+            }).join('');
+            box.scrollTop = box.scrollHeight;
+            const m = ASK_DATA.main;
+            document.getElementById('askFoot').textContent =
+                `Answers use the figures loaded on this page${m ? ` (selected range ${rangeLabel(m.selectedRange.from, m.selectedRange.to)}, plus trends, organic search and AI visibility)` : ''}. AI can make mistakes, so check key numbers before sharing.`;
+        }
+
+        function askOpen(open) {
+            document.getElementById('askPanel').hidden = !open || !askItems.length;
+            if (open) {
+                document.getElementById('askSuggest').hidden = true;
+                const thread = document.getElementById('askThread');
+                thread.scrollTop = thread.scrollHeight; // land on the latest answer
+            }
+        }
+
+        function askClear() {
+            if (askBusy) return;
+            askItems = [];
+            askOpen(false);
+            document.getElementById('askInput').focus();
+        }
+
+        function askShowSuggestions(show) {
+            const box = document.getElementById('askSuggest');
+            if (show && !box.childElementCount) {
+                box.innerHTML = ASK_SUGGESTIONS.map(s => `<button type="button" class="ask-chip">${esc(s)}</button>`).join('');
+                box.querySelectorAll('.ask-chip').forEach(b => {
+                    // mousedown fires before the input loses focus, so the chip isn't hidden first
+                    b.addEventListener('mousedown', e => { e.preventDefault(); askSubmit(b.textContent); });
+                });
+            }
+            box.hidden = !show;
+        }
+
+        async function askSubmit(question) {
+            const input = document.getElementById('askInput');
+            const q = String(question ?? input.value).trim();
+            if (!q || askBusy) return;
+            askBusy = true;
+            input.value = '';
+            document.getElementById('askSend').disabled = true;
+            askShowSuggestions(false);
+            const history = askItems.filter(i => i.a).slice(-6).map(i => ({ q: i.q, a: i.a }));
+            const item = { q, pending: true };
+            askItems.push(item);
+            askOpen(true);
+            askRenderThread();
+            try {
+                const res = await fetch('/api/ask', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ question: q, history, context: askContext(), today: formatDate(new Date()) }, askRound)
+                });
+                let data = null;
+                try { data = await res.json(); } catch (e) { /* not JSON, e.g. a gateway timeout page */ }
+                if (data && data.success) item.a = data.answer;
+                else item.error = (data && data.message) || (res.status === 504 ? 'The AI took too long to answer. Please try again.' : `Something went wrong (HTTP ${res.status}). Please try again.`);
+            } catch (e) {
+                item.error = `Couldn't reach the AI: ${e.message}`;
+            }
+            item.pending = false;
+            askBusy = false;
+            document.getElementById('askSend').disabled = false;
+            askRenderThread();
+            input.focus();
+        }
+
+        (function initAsk() {
+            const input = document.getElementById('askInput');
+            document.getElementById('askForm').addEventListener('submit', e => { e.preventDefault(); askSubmit(); });
+            input.addEventListener('focus', () => { if (!askItems.length && !input.value) askShowSuggestions(true); else askOpen(true); });
+            input.addEventListener('input', () => askShowSuggestions(!askItems.length && !input.value));
+            input.addEventListener('blur', () => askShowSuggestions(false));
+            document.addEventListener('keydown', e => {
+                if (!document.getElementById('dashboardContainer').classList.contains('active')) return;
+                const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.isContentEditable;
+                if (e.key === '/' && !typing) { e.preventDefault(); input.focus(); }
+                if (e.key === 'Escape') { askOpen(false); askShowSuggestions(false); if (document.activeElement === input) input.blur(); }
+            });
+        })();
 
         // Check authentication on page load
         checkAuth();
