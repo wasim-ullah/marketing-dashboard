@@ -28,7 +28,7 @@
       "maxDuration": 60
     },
     "api/llm-visibility.js": {
-      "maxDuration": 60
+      "maxDuration": 300
     }
   },
   "crons": [

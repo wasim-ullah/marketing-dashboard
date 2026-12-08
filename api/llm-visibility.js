@@ -16,7 +16,9 @@ const { readJson, writeJson } = require('../lib/json-store');
 const STORE = 'llm-visibility';
 const SLICES = 7;
 const KEEP_DAYS = 400;
-const CALL_TIMEOUT_MS = 45000;
+const CALL_TIMEOUT_MS = 110000;
+const CONCURRENCY = 4;      // calls in flight at once, so no single provider is flooded
+const CATCH_UP = 8;         // extra calls per run to re-ask questions whose last answer failed
 
 const PROVIDERS = {
   chatgpt: {
@@ -24,6 +26,7 @@ const PROVIDERS = {
     async ask(prompt, key) {
       const data = await post('https://api.openai.com/v1/responses', { Authorization: `Bearer ${key}` }, {
         model: process.env.OPENAI_MODEL || 'gpt-5.5',
+        reasoning: { effort: process.env.OPENAI_REASONING || 'low' },
         tools: [{ type: 'web_search', user_location: { type: 'approximate', country: 'AE', city: 'Dubai' } }],
         input: prompt,
       });
@@ -51,11 +54,16 @@ const PROVIDERS = {
   gemini: {
     label: 'Gemini', key: 'GEMINI_API_KEY',
     async ask(prompt, key) {
-      const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
-      const data = await post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key }, {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        tools: [{ google_search: {} }],
-      });
+      const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], tools: [{ google_search: {} }] };
+      const call = (model) => post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key }, body);
+      let data;
+      try {
+        data = await call(process.env.GEMINI_MODEL || 'gemini-flash-latest');
+      } catch (e) {
+        // Free-tier quota or rate limit: try the lighter model before giving up
+        if (!/quota|rate|exhausted|429/i.test(e.message)) throw e;
+        data = await call(process.env.GEMINI_FALLBACK_MODEL || 'gemini-flash-lite-latest');
+      }
       const cand = (data.candidates || [])[0] || {};
       const text = ((cand.content && cand.content.parts) || []).map((p) => p.text || '').join('');
       // Grounding links are Google redirect URLs; the chunk title holds the site's domain
@@ -70,7 +78,8 @@ const PROVIDERS = {
       const data = await post('https://api.anthropic.com/v1/messages', { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, {
         model: process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5',
         max_tokens: 1500,
-        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', country: 'AE', city: 'Dubai', timezone: 'Asia/Dubai' } }],
+        // No user_location: Anthropic's web search does not accept country "AE", and every question already names the UAE
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
         messages: [{ role: 'user', content: prompt }],
       });
       let text = '';
@@ -86,7 +95,18 @@ const PROVIDERS = {
   },
 };
 
+// One retry for timeouts, rate limits and server errors
 async function post(url, headers, body) {
+  try {
+    return await postOnce(url, headers, body);
+  } catch (e) {
+    if (!/abort|timeout|429|rate|overloaded|HTTP 5\d\d|ECONNRESET|fetch failed/i.test(String(e.message || e))) throw e;
+    await new Promise((r) => setTimeout(r, 3000));
+    return postOnce(url, headers, body);
+  }
+}
+
+async function postOnce(url, headers, body) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), CALL_TIMEOUT_MS);
   try {
@@ -128,18 +148,31 @@ async function runSlice(slice) {
   const prompts = PROMPTS.filter((_, i) => i % SLICES === slice);
   const date = new Date().toISOString().slice(0, 10);
 
+  const store = (await readJson(STORE)) || { runs: [] };
+
   const jobs = [];
   prompts.forEach((pr) => providers.forEach(([id, p]) => jobs.push({ pr, id, p })));
-  const results = await Promise.all(jobs.map(async ({ pr, id, p }) => {
+  // Catch-up: re-ask questions whose latest answer from an assistant was an error (or never arrived)
+  const latest = {};
+  (store.runs || []).forEach((r) => { const k = `${r.id}|${r.p}`; if (!latest[k] || latest[k].d <= r.d) latest[k] = r; });
+  const queued = new Set(jobs.map((j) => `${j.pr.id}|${j.id}`));
+  const retry = [];
+  PROMPTS.forEach((pr) => providers.forEach(([id, p]) => {
+    const k = `${pr.id}|${id}`;
+    if (queued.has(k)) return;
+    if (latest[k] && latest[k].err) retry.push({ pr, id, p });
+  }));
+  jobs.push(...retry.slice(0, CATCH_UP));
+
+  const results = await pool(jobs, CONCURRENCY, async ({ pr, id, p }) => {
     try {
       const { text, urls } = await p.ask(pr.text, process.env[p.key]);
       return { d: date, p: id, id: pr.id, ...analyse(text, urls) };
     } catch (e) {
       return { d: date, p: id, id: pr.id, err: String(e.message || e).slice(0, 200) };
     }
-  }));
+  });
 
-  const store = (await readJson(STORE)) || { runs: [] };
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
   // Replace same-day results for the same prompt and assistant (re-runs), drop old history
   const fresh = new Set(results.map((r) => `${r.d}|${r.p}|${r.id}`));
@@ -147,6 +180,15 @@ async function runSlice(slice) {
   store.updated = new Date().toISOString();
   await writeJson(STORE, store);
   return { ran: results.length, failed: results.filter((r) => r.err).length, slice, prompts: prompts.map((p) => p.id) };
+}
+
+// Run async jobs with a fixed number in flight
+async function pool(items, size, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i]); } };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
+  return out;
 }
 
 // Monday of the week (UTC) a date falls in
@@ -202,12 +244,12 @@ function summarise(store) {
     })),
   }));
 
-  const errors = ((store && store.runs) || []).filter((r) => r.err).slice(-5).map((r) => ({ d: r.d, p: providerLabels[r.p] || r.p, err: r.err }));
+  const errors = ((store && store.runs) || []).filter((r) => r.err && !(latest[`${r.id}|${r.p}`] && latest[`${r.id}|${r.p}`].d >= r.d)).slice(-5).map((r) => ({ d: r.d, p: providerLabels[r.p] || r.p, err: r.err }));
   return {
     success: true,
     configured,
     updated: store && store.updated,
-    totals: { answers: latestRuns.length, mentionRate: rate(latestRuns, (r) => r.m), citationRate: rate(latestRuns, (r) => r.c), promptsTracked: PROMPTS.length },
+    totals: { answers: latestRuns.length, expected: PROMPTS.length * configured.length, mentionRate: rate(latestRuns, (r) => r.m), citationRate: rate(latestRuns, (r) => r.c), promptsTracked: PROMPTS.length },
     byProvider, weekly, shareOfVoice: sov, topDomains, prompts, recentErrors: errors,
   };
 }
