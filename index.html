@@ -2209,16 +2209,20 @@
                 return;
             }
             const errNote = d.recentErrors.length ? `<div class="error" style="font-size:13px">Recent failed questions: ${d.recentErrors.map(e => `${esc(e.p)} on ${esc(e.d)}: ${esc(e.err)}`).join(' · ')}</div>` : '';
-            msg.innerHTML = errNote;
+            const expected = d.totals.expected || d.totals.promptsTracked * d.configured.length;
+            const thin = d.totals.answers < Math.max(6, expected * 0.5);
+            const thinNote = thin ? `<div class="info-box" style="font-size:13px"><strong>Not enough answers yet to judge.</strong> ${int(d.totals.answers)} of ${int(expected)} answers collected so far. The daily job fills the rest within a week and re-asks any question that failed, so treat the figures below as provisional until most answers are in.</div>` : '';
+            msg.innerHTML = thinNote + errNote;
+            const shown = v => (thin && !v) ? '–' : pct1(v);
 
             const ranks = d.byProvider.filter(p => p.avgRank).map(p => p.avgRank);
             const avgRank = ranks.length ? ranks.reduce((a, b) => a + b, 0) / ranks.length : null;
             const updated = d.updated ? new Date(d.updated).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '–';
             document.getElementById('llmCards').innerHTML = [
-                cardHtml('ai', 'bot', 'Named in AI Answers', pct1(d.totals.mentionRate), `<div class="sub-metric">Share of the latest answers that mention BuyAnyInsurance</div>`),
-                cardHtml('ai', 'link', 'Linked as a Source', pct1(d.totals.citationRate), `<div class="sub-metric">Share of answers citing a buyanyinsurance.ae page</div>`),
+                cardHtml('ai', 'bot', 'Named in AI Answers', shown(d.totals.mentionRate), `<div class="sub-metric">Share of the latest answers that mention BuyAnyInsurance</div>`),
+                cardHtml('ai', 'link', 'Linked as a Source', shown(d.totals.citationRate), `<div class="sub-metric">Share of answers citing a buyanyinsurance.ae page</div>`),
                 cardHtml('ai', 'target', 'Average Rank When Named', avgRank ? `#${avgRank.toFixed(1)}` : '–', `<div class="sub-metric">Order among the insurance sites each answer names (1 = named first)</div>`),
-                cardHtml('ai', 'search', 'Questions Tracked', int(d.totals.promptsTracked), `<div class="sub-metric"><strong>Assistants:</strong> ${d.configured.map(c => c.label).join(', ')}<br><strong>Last run:</strong> ${updated}</div>`)
+                cardHtml('ai', 'search', 'Questions Tracked', int(d.totals.promptsTracked), `<div class="sub-metric"><strong>Assistants:</strong> ${d.configured.map(c => c.label).join(', ')}<br><strong>Answers collected:</strong> ${int(d.totals.answers)} of ${int(expected)}<br><strong>Last run:</strong> ${updated}</div>`)
             ].join('');
 
             const charts = document.getElementById('llmCharts');
