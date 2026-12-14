@@ -64,16 +64,22 @@ module.exports = async function handler(req, res) {
 const FB_API_VERSION = process.env.FB_API_VERSION || 'v26.0';
 // Error codes Meta marks as temporary or throttling: worth a short retry
 const FB_RETRY_CODES = new Set([1, 2, 4, 17, 341, 613, 80000, 80004]);
+// Rate-limit codes: wait longer before the retry
+const FB_RATE_CODES = new Set([4, 17, 613, 80000, 80004]);
+// Per-instance memory, so the trend charts (one request per month) don't repeat work:
+// the account's name/currency, and whether the full report with conversions is currently failing
+const FB_ACCOUNT_TTL_MS = 60 * 60 * 1000;
+const FB_SKIP_FULL_MS = 30 * 60 * 1000;
+const fbMemo = { account: null, accountAt: 0, fullFailedAt: 0 };
 
 /**
  * GET a Graph API URL, retrying once on temporary errors, and logging Meta's full error
  * (code, subcode, trace id, throttle header) so failures can be diagnosed.
  */
 async function fbGet(url, label) {
-  const delays = [0, 2000];
   let last = null;
-  for (let i = 0; i < delays.length; i++) {
-    if (delays[i]) await new Promise((r) => setTimeout(r, delays[i]));
+  for (let i = 0; i < 2; i++) {
+    if (i) await new Promise((r) => setTimeout(r, last && FB_RATE_CODES.has(last.code) ? 6000 : 2000));
     let res;
     let body;
     try {
@@ -129,7 +135,11 @@ async function fetchFacebookAdsData(startDate, endDate) {
 
     // Look up the account's own name and billing currency
     const base = `https://graph.facebook.com/${FB_API_VERSION}/${formattedAccountId}`;
-    const account = await fbGet(`${base}?fields=name,currency&access_token=${accessToken}`, 'account');
+    if (!fbMemo.account || Date.now() - fbMemo.accountAt > FB_ACCOUNT_TTL_MS) {
+      fbMemo.account = await fbGet(`${base}?fields=name,currency&access_token=${accessToken}`, 'account');
+      fbMemo.accountAt = Date.now();
+    }
+    const account = fbMemo.account;
     const currency = account.currency || 'USD';
     // Only convert when the account is billed in USD; AED accounts are used as-is
     const rate = currency === 'AED' ? 1 : currency === 'USD' ? USD_TO_AED : null;
@@ -148,7 +158,9 @@ async function fetchFacebookAdsData(startDate, endDate) {
     let data = null;
     let used = null;
     let firstError = null;
-    for (const v of variants) {
+    // While the full report is known to be failing, start with the simpler one
+    const skipFull = Date.now() - fbMemo.fullFailedAt < FB_SKIP_FULL_MS;
+    for (const v of skipFull ? variants.slice(1) : variants) {
       try {
         data = { data: [] };
         let url = `${base}/insights?level=${v.level}&limit=500&fields=${v.fields}&time_range=${timeRange}&access_token=${accessToken}`;
@@ -163,12 +175,14 @@ async function fetchFacebookAdsData(startDate, endDate) {
       } catch (e) {
         firstError = firstError || e;
         data = null;
+        // Server-side failure on the full report (not a rate limit): skip it for a while
+        if (v === variants[0] && e.fb && !FB_RATE_CODES.has(e.fb.code)) fbMemo.fullFailedAt = Date.now();
         // Only a temporary/server-side failure is worth trying a simpler report for
         if (!(e.fb && e.fb.transient)) throw e;
       }
     }
     if (!data) throw firstError;
-    if (used !== variants[0]) console.warn(`[Facebook] Full report failed; using fallback: ${used.name}`);
+    if (used !== variants[0]) console.warn(`[Facebook] ${skipFull ? 'Full report skipped (failing recently)' : 'Full report failed'}; using fallback: ${used.name}`);
     const note = used === variants[0] ? undefined
       : used.level === 'account' ? 'Facebook is having trouble with campaign reports right now, so only total spend is shown.'
       : 'Facebook is having trouble with conversion figures right now, so campaign conversions are left out.';
