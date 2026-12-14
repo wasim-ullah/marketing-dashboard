@@ -7,7 +7,7 @@ so you can switch them on one at a time.
 |---|---|---|
 | Google Search Console | Clicks, impressions, CTR, position; blog vs main site, EN vs AR; top searches and pages | `GOOGLE_SERVICE_ACCOUNT_JSON` |
 | GA4 (property 352139705) | Organic sessions and key events, visits from AI assistants, blog CTA clicks | `GOOGLE_SERVICE_ACCOUNT_JSON` |
-| AI assistant tracking | How often ChatGPT, Perplexity, Gemini and Claude name or link to us, and which competitors they name | `CRON_SECRET` plus any of `OPENAI_API_KEY`, `PERPLEXITY_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` |
+| AI assistant tracking | How often ChatGPT, Perplexity, Gemini, Claude and Groq name or link to us, and which competitors they name | `CRON_SECRET` plus any of `OPENAI_API_KEY`, `PERPLEXITY_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY` |
 
 ## 1. Google service account (Search Console + GA4)
 
@@ -33,7 +33,12 @@ Optional overrides: `GSC_SITE_URL` (default `sc-domain:buyanyinsurance.ae`), `GA
 1. Create API keys for the assistants you want tracked (any subset):
    - ChatGPT: platform.openai.com → API keys → `OPENAI_API_KEY`
    - Perplexity (off for now, no key set; add the key later to switch it on): perplexity.ai → Settings → API → `PERPLEXITY_API_KEY`
-   - Gemini: aistudio.google.com → Get API key → `GEMINI_API_KEY`
+   - Gemini: aistudio.google.com → Get API key → `GEMINI_API_KEY`. On the free tier Google gives no
+     Google Search allowance for Gemini 3 models, so Gemini answers without web search (the dashboard
+     says so). Adding billing to the Google AI Studio project turns search back on automatically.
+   - Groq (free, no card): console.groq.com → API Keys → `GROQ_API_KEY`. Uses Groq's `groq/compound`
+     system (GPT-OSS 120B and Llama 4 with built-in web search); the free tier's daily limit is far
+     above the few questions this asks each day.
    - Claude: console.anthropic.com → API keys → `ANTHROPIC_API_KEY`
 2. Add a `CRON_SECRET` env var: any long random string (e.g. from a password generator).
    Vercel sends it to the daily job automatically; it stops anyone else triggering paid API calls.
@@ -50,7 +55,7 @@ for s in 0 1 2 3 4 5 6; do
 done
 ```
 
-Models can be changed with `OPENAI_MODEL`, `PERPLEXITY_MODEL`, `GEMINI_MODEL`, `ANTHROPIC_MODEL`.
+Models can be changed with `OPENAI_MODEL`, `PERPLEXITY_MODEL`, `GEMINI_MODEL`, `ANTHROPIC_MODEL`, `GROQ_MODEL`.
 Rough cost: 14 questions × 4 assistants × ~4.3 weeks ≈ 240 web-search answers a month,
 typically a few US dollars per assistant.
 

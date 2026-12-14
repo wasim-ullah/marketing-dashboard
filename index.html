@@ -2203,7 +2203,7 @@
                 document.getElementById('llmAssistants').textContent = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
             }
             if (!d.configured.length) {
-                msg.innerHTML = `<div class="info-box"><strong>AI assistant tracking isn't switched on yet.</strong> Add one or more of <code>OPENAI_API_KEY</code>, <code>GEMINI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> and a <code>CRON_SECRET</code> in Vercel. A daily job then asks ${d.totals.promptsTracked} customer questions across the week. See <code>docs/ORGANIC-AI-SETUP.md</code>.</div>`;
+                msg.innerHTML = `<div class="info-box"><strong>AI assistant tracking isn't switched on yet.</strong> Add one or more of <code>OPENAI_API_KEY</code>, <code>GEMINI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>, <code>GROQ_API_KEY</code> and a <code>CRON_SECRET</code> in Vercel. A daily job then asks ${d.totals.promptsTracked} customer questions across the week. See <code>docs/ORGANIC-AI-SETUP.md</code>.</div>`;
                 return;
             }
             if (!d.totals.answers) {
@@ -2214,7 +2214,9 @@
             const expected = d.totals.expected || d.totals.promptsTracked * d.configured.length;
             const thin = d.totals.answers < Math.max(6, expected * 0.5);
             const thinNote = thin ? `<div class="info-box" style="font-size:13px"><strong>Not enough answers yet to judge.</strong> ${int(d.totals.answers)} of ${int(expected)} answers collected so far. The daily job fills the rest within a week and re-asks any question that failed, so treat the figures below as provisional until most answers are in.</div>` : '';
-            msg.innerHTML = thinNote + errNote;
+            const noSearch = d.byProvider.filter(p => p.withoutSearch);
+            const searchNote = noSearch.length ? `<div class="info-box" style="font-size:13px">${noSearch.map(p => `<strong>${esc(p.label)}</strong> answered ${int(p.withoutSearch)} of ${int(p.answers)} questions without web search`).join('; ')}. Google Search isn't included in Gemini's free API tier, so those answers come from the model's own knowledge rather than live search results; links to our site are less likely there.</div>` : '';
+            msg.innerHTML = thinNote + searchNote + errNote;
             const shown = v => (thin && !v) ? '–' : pct1(v);
 
             const ranks = d.byProvider.filter(p => p.avgRank).map(p => p.avgRank);
