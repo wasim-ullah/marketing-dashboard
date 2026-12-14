@@ -2214,8 +2214,13 @@
             const expected = d.totals.expected || d.totals.promptsTracked * d.configured.length;
             const thin = d.totals.answers < Math.max(6, expected * 0.5);
             const thinNote = thin ? `<div class="info-box" style="font-size:13px"><strong>Not enough answers yet to judge.</strong> ${int(d.totals.answers)} of ${int(expected)} answers collected so far. The daily job fills the rest within a week and re-asks any question that failed, so treat the figures below as provisional until most answers are in.</div>` : '';
-            const noSearch = d.byProvider.filter(p => p.withoutSearch);
-            const searchNote = noSearch.length ? `<div class="info-box" style="font-size:13px">${noSearch.map(p => `<strong>${esc(p.label)}</strong> answered ${int(p.withoutSearch)} of ${int(p.answers)} questions without web search`).join('; ')}. Google Search isn't included in Gemini's free API tier, so those answers come from the model's own knowledge rather than live search results; links to our site are less likely there.</div>` : '';
+            // How the Gemini slot was answered: Gemini without web search (free tier) or Groq standing in
+            const sourceBits = [];
+            d.byProvider.forEach(p => {
+                if (p.withoutSearch) sourceBits.push(`<strong>${esc(p.label)}</strong> answered ${int(p.withoutSearch)} of ${int(p.answers)} questions without web search, because Google Search isn't included in Gemini's free API tier; those answers come from the model's own knowledge, so links to our site are less likely`);
+                if (p.viaFallback) sourceBits.push(`${int(p.viaFallback)} of ${esc(p.label)}'s ${int(p.answers)} answers came from <strong>Groq</strong> (GPT-OSS / Llama with web search), because ${esc(p.label)} couldn't answer (free limits used up)`);
+            });
+            const searchNote = sourceBits.length ? `<div class="info-box" style="font-size:13px">${sourceBits.join('. ')}.</div>` : '';
             msg.innerHTML = thinNote + searchNote + errNote;
             const shown = v => (thin && !v) ? '–' : pct1(v);
 

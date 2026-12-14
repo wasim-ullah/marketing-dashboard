@@ -23,6 +23,46 @@ const CATCH_UP = 8;         // extra calls per run to re-ask questions whose las
 // Until when Gemini is asked without Google Search (free keys have no search allowance)
 let geminiNoSearchUntil = 0;
 
+// Gemini: with Google Search, then without (free keys get no search allowance on Gemini 3),
+// then the lighter model if the main model's daily quota is used up
+async function askGemini(prompt, key) {
+  const call = (model, search) => post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key }, {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    ...(search ? { tools: [{ google_search: {} }] } : {}),
+  });
+  const quota = (e) => /quota|exhausted|429/i.test(e.message);
+  const model = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+  const lite = process.env.GEMINI_FALLBACK_MODEL || 'gemini-flash-lite-latest';
+  // Free Gemini keys get no Google Search allowance on Gemini 3 models, so a search request
+  // always fails with "exceeded your current quota". Once that happens, answer without search
+  // for the rest of the day instead of failing every question.
+  let searched = Date.now() >= geminiNoSearchUntil;
+  let data;
+  try {
+    data = await call(model, searched);
+  } catch (e) {
+    if (!quota(e)) throw e;
+    if (searched) {
+      geminiNoSearchUntil = Date.now() + 12 * 3600 * 1000;
+      searched = false;
+      try {
+        data = await call(model, false);
+      } catch (e2) {
+        if (!quota(e2)) throw e2;
+        data = await call(lite, false); // daily model quota used up: the lighter model has its own
+      }
+    } else {
+      data = await call(lite, false);
+    }
+  }
+  const cand = (data.candidates || [])[0] || {};
+  const text = ((cand.content && cand.content.parts) || []).map((p) => p.text || '').join('');
+  // Grounding links are Google redirect URLs; the chunk title holds the site's domain
+  const urls = (((cand.groundingMetadata || {}).groundingChunks) || [])
+    .map((c) => c.web && (c.web.title && /\./.test(c.web.title) ? `https://${c.web.title}` : c.web.uri)).filter(Boolean);
+  return { text, urls, noSearch: !searched };
+}
+
 const PROVIDERS = {
   chatgpt: {
     label: 'ChatGPT', key: 'OPENAI_API_KEY',
@@ -56,47 +96,27 @@ const PROVIDERS = {
   },
   gemini: {
     label: 'Gemini', key: 'GEMINI_API_KEY',
+    // If Gemini can't answer at all (free limits used up, outage), Groq answers instead when
+    // GROQ_API_KEY is set. Those answers are stored with v: 'groq' and the dashboard says how many.
     async ask(prompt, key) {
-      const call = (model, search) => post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key }, {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        ...(search ? { tools: [{ google_search: {} }] } : {}),
-      });
-      const quota = (e) => /quota|exhausted|429/i.test(e.message);
-      const model = process.env.GEMINI_MODEL || 'gemini-flash-latest';
-      const lite = process.env.GEMINI_FALLBACK_MODEL || 'gemini-flash-lite-latest';
-      // Free Gemini keys get no Google Search allowance on Gemini 3 models, so a search request
-      // always fails with "exceeded your current quota". Once that happens, answer without search
-      // for the rest of the day instead of failing every question.
-      let searched = Date.now() >= geminiNoSearchUntil;
-      let data;
       try {
-        data = await call(model, searched);
+        return await askGemini(prompt, key);
       } catch (e) {
-        if (!quota(e)) throw e;
-        if (searched) {
-          geminiNoSearchUntil = Date.now() + 12 * 3600 * 1000;
-          searched = false;
-          try {
-            data = await call(model, false);
-          } catch (e2) {
-            if (!quota(e2)) throw e2;
-            data = await call(lite, false); // daily model quota used up: the lighter model has its own
-          }
-        } else {
-          data = await call(lite, false);
+        const groqKey = process.env[PROVIDERS.groq.key];
+        if (!groqKey) throw e;
+        console.warn(`[llm] Gemini failed (${String(e.message || e).slice(0, 120)}); asking Groq instead`);
+        try {
+          return { ...(await PROVIDERS.groq.ask(prompt, groqKey)), via: 'groq' };
+        } catch (e2) {
+          throw new Error(`Gemini: ${String(e.message || e).slice(0, 90)} | Groq fallback: ${String(e2.message || e2).slice(0, 90)}`);
         }
       }
-      const cand = (data.candidates || [])[0] || {};
-      const text = ((cand.content && cand.content.parts) || []).map((p) => p.text || '').join('');
-      // Grounding links are Google redirect URLs; the chunk title holds the site's domain
-      const urls = (((cand.groundingMetadata || {}).groundingChunks) || [])
-        .map((c) => c.web && (c.web.title && /\./.test(c.web.title) ? `https://${c.web.title}` : c.web.uri)).filter(Boolean);
-      return { text, urls, noSearch: !searched };
     },
   },
   groq: {
-    // Groq's Compound system (GPT-OSS 120B and Llama 4 with built-in web search); free tier is enough
-    label: 'Groq', key: 'GROQ_API_KEY',
+    // Groq's Compound system (GPT-OSS 120B and Llama 4 with built-in web search); free tier is enough.
+    // Used as Gemini's fallback; asked on its own only when there is no Gemini key.
+    label: 'Groq', key: 'GROQ_API_KEY', fallbackFor: 'gemini',
     async ask(prompt, key) {
       const data = await post('https://api.groq.com/openai/v1/chat/completions', { Authorization: `Bearer ${key}` }, {
         model: process.env.GROQ_MODEL || 'groq/compound',
@@ -186,10 +206,14 @@ function analyse(text, urls) {
   };
 }
 
+// Assistants asked on their own: a fallback-only one (Groq) runs alone only without its main key
+const activeProviders = () => Object.entries(PROVIDERS)
+  .filter(([, p]) => process.env[p.key] && !(p.fallbackFor && process.env[PROVIDERS[p.fallbackFor].key]));
+
 const dayNumber = (d) => Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86400000);
 
 async function runSlice(slice) {
-  const providers = Object.entries(PROVIDERS).filter(([, p]) => process.env[p.key]);
+  const providers = activeProviders();
   if (!providers.length) return { ran: 0, message: 'No AI API keys set' };
   const prompts = PROMPTS.filter((_, i) => i % SLICES === slice);
   const date = new Date().toISOString().slice(0, 10);
@@ -212,8 +236,8 @@ async function runSlice(slice) {
 
   const results = await pool(jobs, CONCURRENCY, async ({ pr, id, p }) => {
     try {
-      const { text, urls, noSearch } = await p.ask(pr.text, process.env[p.key]);
-      return { d: date, p: id, id: pr.id, ...analyse(text, urls), ...(noSearch ? { ns: 1 } : {}) };
+      const { text, urls, noSearch, via } = await p.ask(pr.text, process.env[p.key]);
+      return { d: date, p: id, id: pr.id, ...analyse(text, urls), ...(noSearch ? { ns: 1 } : {}), ...(via ? { v: via } : {}) };
     } catch (e) {
       return { d: date, p: id, id: pr.id, err: String(e.message || e).slice(0, 200) };
     }
@@ -246,7 +270,7 @@ function weekOf(d) {
 
 function summarise(store) {
   const runs = ((store && store.runs) || []).filter((r) => !r.err);
-  const configured = Object.entries(PROVIDERS).filter(([, p]) => process.env[p.key]).map(([id, p]) => ({ id, label: p.label }));
+  const configured = activeProviders().map(([id, p]) => ({ id, label: p.label, ...(id === 'gemini' && process.env.GROQ_API_KEY ? { fallback: 'Groq' } : {}) }));
   const providerLabels = Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, p.label]));
 
   // Latest answer per prompt and assistant
@@ -257,7 +281,7 @@ function summarise(store) {
   const rate = (list, f) => (list.length ? (list.filter(f).length / list.length) * 100 : null);
   const byProvider = configured.map(({ id, label }) => {
     const l = latestRuns.filter((r) => r.p === id);
-    return { id, label, answers: l.length, withoutSearch: l.filter((r) => r.ns).length, mentionRate: rate(l, (r) => r.m), citationRate: rate(l, (r) => r.c), avgRank: avg(l.filter((r) => r.r).map((r) => r.r)) };
+    return { id, label, answers: l.length, withoutSearch: l.filter((r) => r.ns).length, viaFallback: l.filter((r) => r.v).length, mentionRate: rate(l, (r) => r.m), citationRate: rate(l, (r) => r.c), avgRank: avg(l.filter((r) => r.r).map((r) => r.r)) };
   });
 
   // Weekly mention and citation rate per assistant

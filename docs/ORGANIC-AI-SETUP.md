@@ -36,9 +36,11 @@ Optional overrides: `GSC_SITE_URL` (default `sc-domain:buyanyinsurance.ae`), `GA
    - Gemini: aistudio.google.com → Get API key → `GEMINI_API_KEY`. On the free tier Google gives no
      Google Search allowance for Gemini 3 models, so Gemini answers without web search (the dashboard
      says so). Adding billing to the Google AI Studio project turns search back on automatically.
-   - Groq (free, no card): console.groq.com → API Keys → `GROQ_API_KEY`. Uses Groq's `groq/compound`
-     system (GPT-OSS 120B and Llama 4 with built-in web search); the free tier's daily limit is far
-     above the few questions this asks each day.
+   - Groq (free, no card): console.groq.com → API Keys → `GROQ_API_KEY`. Groq is Gemini's fallback:
+     each question goes to Gemini with search, then Gemini without search, then the lighter Gemini
+     model, and only if all of those fail (free limits used up, outage) to Groq's `groq/compound`
+     system (GPT-OSS 120B and Llama 4 with built-in web search). The dashboard says how many of
+     Gemini's answers came from Groq. Without a Gemini key, Groq is asked on its own instead.
    - Claude: console.anthropic.com → API keys → `ANTHROPIC_API_KEY`
 2. Add a `CRON_SECRET` env var: any long random string (e.g. from a password generator).
    Vercel sends it to the daily job automatically; it stops anyone else triggering paid API calls.
