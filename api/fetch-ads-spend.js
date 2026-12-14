@@ -59,8 +59,53 @@ module.exports = async function handler(req, res) {
   }
 }
 
+// Graph API version for Facebook. v18.0 (2023) was used until Dec 2026; pin a current one and
+// override with FB_API_VERSION when Meta retires it.
+const FB_API_VERSION = process.env.FB_API_VERSION || 'v26.0';
+// Error codes Meta marks as temporary or throttling: worth a short retry
+const FB_RETRY_CODES = new Set([1, 2, 4, 17, 341, 613, 80000, 80004]);
+
 /**
- * Fetch Facebook Ads data using Facebook Marketing API v18.0
+ * GET a Graph API URL, retrying once on temporary errors, and logging Meta's full error
+ * (code, subcode, trace id, throttle header) so failures can be diagnosed.
+ */
+async function fbGet(url, label) {
+  const delays = [0, 2000];
+  let last = null;
+  for (let i = 0; i < delays.length; i++) {
+    if (delays[i]) await new Promise((r) => setTimeout(r, delays[i]));
+    let res;
+    let body;
+    try {
+      res = await fetch(url);
+      body = await res.json().catch(() => ({}));
+    } catch (e) {
+      last = { message: e.message, transient: true };
+      console.error(`[Facebook] ${label} request failed (attempt ${i + 1}): ${e.message}`);
+      continue;
+    }
+    if (res.ok && !body.error) return body;
+    const e = body.error || {};
+    last = {
+      message: e.message || `HTTP ${res.status}`,
+      code: e.code,
+      subcode: e.error_subcode,
+      type: e.type,
+      transient: !!e.is_transient || FB_RETRY_CODES.has(e.code) || res.status >= 500,
+      trace: e.fbtrace_id,
+      throttle: res.headers.get('x-fb-ads-insights-throttle') || undefined,
+    };
+    console.error(`[Facebook] ${label} failed (attempt ${i + 1}): ${JSON.stringify(last)}`);
+    if (!last.transient) break;
+  }
+  const codeText = last.code ? ` (code ${last.code}${last.subcode ? `/${last.subcode}` : ''})` : '';
+  const err = new Error(`Facebook API error: ${last.message}${codeText}`);
+  err.fb = last;
+  throw err;
+}
+
+/**
+ * Fetch Facebook Ads spend by campaign from the Marketing API (version FB_API_VERSION)
  * Requires: FACEBOOK_ACCESS_TOKEN and FACEBOOK_AD_ACCOUNT_ID
  */
 async function fetchFacebookAdsData(startDate, endDate) {
@@ -83,39 +128,50 @@ async function fetchFacebookAdsData(startDate, endDate) {
     const formattedAccountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
 
     // Look up the account's own name and billing currency
-    const accountRes = await fetch(
-      `https://graph.facebook.com/v18.0/${formattedAccountId}?fields=name,currency&access_token=${accessToken}`
-    );
-    const account = await accountRes.json();
-    if (account.error) throw new Error(`Facebook API error: ${account.error.message}`);
+    const base = `https://graph.facebook.com/${FB_API_VERSION}/${formattedAccountId}`;
+    const account = await fbGet(`${base}?fields=name,currency&access_token=${accessToken}`, 'account');
     const currency = account.currency || 'USD';
     // Only convert when the account is billed in USD; AED accounts are used as-is
     const rate = currency === 'AED' ? 1 : currency === 'USD' ? USD_TO_AED : null;
     if (rate === null) throw new Error(`Ad account currency ${currency} is not supported (expected AED or USD)`);
 
+    console.log(`[Facebook] ${account.name} (${formattedAccountId}), currency ${currency}, ${startDate} to ${endDate}, API ${FB_API_VERSION}`);
+
+    // Campaign-level spend. If Meta keeps failing on the full report, fall back to simpler ones
+    // so spend still shows: first without conversions ("actions"), then account totals only.
     const timeRange = encodeURIComponent(JSON.stringify({ since: startDate, until: endDate }));
-    let url =
-      `https://graph.facebook.com/v18.0/${formattedAccountId}/insights?` +
-      `level=campaign&limit=500&` +
-      `fields=campaign_name,campaign_id,spend,clicks,impressions,actions&` +
-      `time_range=${timeRange}&` +
-      `access_token=${accessToken}`;
-
-    console.log(`[Facebook] ${account.name} (${formattedAccountId}), currency ${currency}, ${startDate} to ${endDate}`);
-
-    // Follow pagination so no campaigns are missed
-    const data = { data: [] };
-    while (url) {
-      const response = await fetch(url);
-      const page = await response.json();
-      if (!response.ok || page.error) {
-        const errorMsg = page.error?.message || `HTTP ${response.status}`;
-        console.error(`[Facebook] API error: ${errorMsg}`);
-        throw new Error(`Facebook API error: ${errorMsg}`);
+    const variants = [
+      { name: 'campaigns', level: 'campaign', fields: 'campaign_name,campaign_id,spend,clicks,impressions,actions' },
+      { name: 'campaigns without conversions', level: 'campaign', fields: 'campaign_name,campaign_id,spend,clicks,impressions' },
+      { name: 'account total', level: 'account', fields: 'spend,clicks,impressions' },
+    ];
+    let data = null;
+    let used = null;
+    let firstError = null;
+    for (const v of variants) {
+      try {
+        data = { data: [] };
+        let url = `${base}/insights?level=${v.level}&limit=500&fields=${v.fields}&time_range=${timeRange}&access_token=${accessToken}`;
+        // Follow pagination so no campaigns are missed
+        while (url) {
+          const page = await fbGet(url, `insights (${v.name})`);
+          data.data.push(...(page.data || []));
+          url = page.paging?.next || null;
+        }
+        used = v;
+        break;
+      } catch (e) {
+        firstError = firstError || e;
+        data = null;
+        // Only a temporary/server-side failure is worth trying a simpler report for
+        if (!(e.fb && e.fb.transient)) throw e;
       }
-      data.data.push(...(page.data || []));
-      url = page.paging?.next || null;
     }
+    if (!data) throw firstError;
+    if (used !== variants[0]) console.warn(`[Facebook] Full report failed; using fallback: ${used.name}`);
+    const note = used === variants[0] ? undefined
+      : used.level === 'account' ? 'Facebook is having trouble with campaign reports right now, so only total spend is shown.'
+      : 'Facebook is having trouble with conversion figures right now, so campaign conversions are left out.';
 
     let totalSpend = 0;
     const bySource = {};
@@ -129,7 +185,7 @@ async function fetchFacebookAdsData(startDate, endDate) {
         const spendAED = parseFloat(row.spend || 0) * rate;
         totalSpend += spendAED;
 
-        const campaign = row.campaign_name || `Campaign ${row.campaign_id || 'Unknown'}`;
+        const campaign = row.campaign_name || (used.level === 'account' ? 'All campaigns (total only)' : `Campaign ${row.campaign_id || 'Unknown'}`);
         if (!bySource[campaign]) {
           bySource[campaign] = {
             spend: 0,
@@ -164,7 +220,7 @@ async function fetchFacebookAdsData(startDate, endDate) {
       source: 'facebook_ads',
       totalSpend: totalSpend,
       bySource: bySource,
-      account: { id: formattedAccountId, name: account.name, currency },
+      account: { id: formattedAccountId, name: account.name, currency, note },
     };
   } catch (error) {
     console.error('[Facebook] Ads API error:', error.message);
