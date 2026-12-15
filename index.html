@@ -2218,7 +2218,7 @@
             const sourceBits = [];
             d.byProvider.forEach(p => {
                 if (p.withoutSearch) sourceBits.push(`<strong>${esc(p.label)}</strong> answered ${int(p.withoutSearch)} of ${int(p.answers)} questions without web search, because Google Search isn't included in Gemini's free API tier; those answers come from the model's own knowledge, so links to our site are less likely`);
-                if (p.viaFallback) sourceBits.push(`${int(p.viaFallback)} of ${esc(p.label)}'s ${int(p.answers)} answers came from <strong>Groq</strong> (GPT-OSS / Llama with web search), because ${esc(p.label)} couldn't answer (free limits used up)`);
+                if (p.viaFallback) sourceBits.push(`${int(p.viaFallback)} of ${esc(p.label)}'s ${int(p.answers)} answers came from <strong>Groq</strong> (GPT-OSS 120B with web search), because ${esc(p.label)} couldn't answer (free limits used up)`);
             });
             const searchNote = sourceBits.length ? `<div class="info-box" style="font-size:13px">${sourceBits.join('. ')}.</div>` : '';
             msg.innerHTML = thinNote + searchNote + errNote;

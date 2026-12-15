@@ -38,8 +38,9 @@ Optional overrides: `GSC_SITE_URL` (default `sc-domain:buyanyinsurance.ae`), `GA
      says so). Adding billing to the Google AI Studio project turns search back on automatically.
    - Groq (free, no card): console.groq.com → API Keys → `GROQ_API_KEY`. Groq is Gemini's fallback:
      each question goes to Gemini with search, then Gemini without search, then the lighter Gemini
-     model, and only if all of those fail (free limits used up, outage) to Groq's `groq/compound`
-     system (GPT-OSS 120B and Llama 4 with built-in web search). The dashboard says how many of
+     model, and only if all of those fail (free limits used up, busy, outage) to Groq's
+     `openai/gpt-oss-120b` with its built-in browser search (`groq/compound` was shut down on
+     21 Sep 2026; change the model with `GROQ_MODEL`). The dashboard says how many of
      Gemini's answers came from Groq. Without a Gemini key, Groq is asked on its own instead.
    - Claude: console.anthropic.com → API keys → `ANTHROPIC_API_KEY`
 2. Add a `CRON_SECRET` env var: any long random string (e.g. from a password generator).

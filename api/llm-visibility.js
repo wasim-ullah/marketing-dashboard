@@ -30,7 +30,9 @@ async function askGemini(prompt, key) {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     ...(search ? { tools: [{ google_search: {} }] } : {}),
   });
-  const quota = (e) => /quota|exhausted|429/i.test(e.message);
+  const quota = (e) => /quota|exhausted/i.test(e.message) || e.status === 429;
+  // "This model is currently experiencing high demand" (503): the lighter model usually still answers
+  const busy = (e) => e.status >= 500 || /high demand|overloaded|unavailable/i.test(e.message);
   const model = process.env.GEMINI_MODEL || 'gemini-flash-latest';
   const lite = process.env.GEMINI_FALLBACK_MODEL || 'gemini-flash-lite-latest';
   // Free Gemini keys get no Google Search allowance on Gemini 3 models, so a search request
@@ -41,17 +43,19 @@ async function askGemini(prompt, key) {
   try {
     data = await call(model, searched);
   } catch (e) {
-    if (!quota(e)) throw e;
-    if (searched) {
+    if (!quota(e) && !busy(e)) throw e;
+    if (searched && quota(e)) {
+      // Search refused for quota: try the same model without search first
       geminiNoSearchUntil = Date.now() + 12 * 3600 * 1000;
       searched = false;
       try {
         data = await call(model, false);
       } catch (e2) {
-        if (!quota(e2)) throw e2;
-        data = await call(lite, false); // daily model quota used up: the lighter model has its own
+        if (!quota(e2) && !busy(e2)) throw e2;
+        data = await call(lite, false); // daily quota used up or model busy: the lighter model has its own
       }
     } else {
+      searched = false;
       data = await call(lite, false);
     }
   }
@@ -114,18 +118,31 @@ const PROVIDERS = {
     },
   },
   groq: {
-    // Groq's Compound system (GPT-OSS 120B and Llama 4 with built-in web search); free tier is enough.
-    // Used as Gemini's fallback; asked on its own only when there is no Gemini key.
+    // Groq's GPT-OSS 120B with its built-in browser search (groq/compound was shut down on
+    // 21 Sep 2026). Used as Gemini's fallback; asked on its own only when there is no Gemini key.
     label: 'Groq', key: 'GROQ_API_KEY', fallbackFor: 'gemini',
     async ask(prompt, key) {
-      const data = await post('https://api.groq.com/openai/v1/chat/completions', { Authorization: `Bearer ${key}` }, {
-        model: process.env.GROQ_MODEL || 'groq/compound',
+      const url = 'https://api.groq.com/openai/v1/chat/completions';
+      const auth = { Authorization: `Bearer ${key}` };
+      const base = {
+        model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
         messages: [{ role: 'user', content: prompt }],
-      });
+        reasoning_effort: 'low',
+      };
+      let data;
+      try {
+        data = await post(url, auth, { ...base, tools: [{ type: 'browser_search' }], tool_choice: 'required' });
+      } catch (e) {
+        // If the model or account can't use browser search, still get an answer without it
+        if (!/browser_search|tool/i.test(String(e.message || e))) throw e;
+        console.warn(`[llm] Groq browser search unavailable (${String(e.message).slice(0, 100)}); asking without it`);
+        data = await post(url, auth, base);
+      }
       const msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
-      const text = msg.content || '';
+      // Drop citation markers like 【2†L6-L10】
+      const text = String(msg.content || '').replace(/【[^】]*】/g, '');
       const urls = [];
-      // Compound lists the web results it used under executed_tools; collect every URL there
+      // Any web results Groq reports under executed_tools, plus links written in the answer
       const walk = (o) => {
         if (!o || typeof o !== 'object') return;
         if (Array.isArray(o)) { o.forEach(walk); return; }
@@ -133,7 +150,6 @@ const PROVIDERS = {
         Object.values(o).forEach(walk);
       };
       walk(msg.executed_tools);
-      // Plus any links written into the answer itself
       (text.match(/https?:\/\/[^\s)\]>"']+/g) || []).forEach((u) => urls.push(u));
       return { text, urls };
     },
@@ -166,7 +182,8 @@ async function post(url, headers, body) {
   try {
     return await postOnce(url, headers, body);
   } catch (e) {
-    if (!/abort|timeout|429|rate|overloaded|HTTP 5\d\d|ECONNRESET|fetch failed/i.test(String(e.message || e))) throw e;
+    const busy = e.status === 429 || e.status >= 500 || /abort|timeout|429|rate|overloaded|high demand|unavailable|HTTP 5\d\d|ECONNRESET|fetch failed/i.test(String(e.message || e));
+    if (!busy) throw e;
     await new Promise((r) => setTimeout(r, 3000));
     return postOnce(url, headers, body);
   }
@@ -178,7 +195,11 @@ async function postOnce(url, headers, body) {
   try {
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal: ctrl.signal });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data.error && (data.error.message || data.error.type)) || `HTTP ${res.status}`);
+    if (!res.ok) {
+      const err = new Error((data.error && (data.error.message || data.error.type)) || `HTTP ${res.status}`);
+      err.status = res.status; // kept so "busy" errors (429/5xx) are retried even when the message doesn't say so
+      throw err;
+    }
     return data;
   } finally {
     clearTimeout(timer);
