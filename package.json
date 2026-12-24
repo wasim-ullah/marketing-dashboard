@@ -16,7 +16,8 @@
   "author": "Wasim Ullah",
   "license": "MIT",
   "dependencies": {
-    "@vercel/blob": "2.8.0"
+    "@vercel/blob": "2.8.0",
+    "jose": "6.1.0"
   },
   "engines": {
     "node": ">=20"

@@ -511,24 +511,8 @@
     </style>
 </head>
 <body>
-    <!-- Login Screen -->
-    <div class="login-container active" id="loginContainer">
-        <h1>Marketing Dashboard</h1>
-        <form id="loginForm">
-            <div class="form-group">
-                <label for="username">Username</label>
-                <input type="text" id="username" placeholder="Enter username" required>
-            </div>
-            <div class="form-group">
-                <label for="password">Password</label>
-                <input type="password" id="password" placeholder="Enter password" required>
-            </div>
-            <button type="submit">Login</button>
-        </form>
-    </div>
-
     <!-- Dashboard Screen -->
-    <div class="dashboard-container" id="dashboardContainer">
+    <div class="dashboard-container active" id="dashboardContainer">
         <div class="header">
             <h1>Marketing Performance Dashboard</h1>
             <button class="logout-btn" onclick="logout()">Logout</button>
@@ -648,10 +632,6 @@
     </div>
 
     <script>
-        // Credentials
-        const VALID_USERNAME = 'BuyAnyIns#2024@Analytics';
-        const VALID_PASSWORD = 'K@m3l@h#Tr@ck1ng$Dashboard#Secure2024!';
-
         // Format number helper - handles string values with commas
         function formatNumber(value) {
             if (typeof value === 'string') {
@@ -679,43 +659,8 @@
             return `<span class="cur">AED</span>${formatAmount(value)}`;
         }
 
-        // Login functionality
-        document.getElementById('loginForm').addEventListener('submit', function(e) {
-            e.preventDefault();
-            const username = document.getElementById('username').value;
-            const password = document.getElementById('password').value;
-
-            if (username === VALID_USERNAME && password === VALID_PASSWORD) {
-                sessionStorage.setItem('authenticated', 'true');
-                document.getElementById('loginContainer').classList.remove('active');
-                document.getElementById('dashboardContainer').classList.add('active');
-                initializeDashboard();
-            } else {
-                alert('Invalid credentials. Please try again.');
-            }
-        });
-
-        function logout() {
-            sessionStorage.removeItem('authenticated');
-            if (typeof askItems !== 'undefined') { askItems = []; askOpen(false); }
-            document.getElementById('dashboardContainer').classList.remove('active');
-            document.getElementById('loginContainer').classList.add('active');
-            document.getElementById('username').value = '';
-            document.getElementById('password').value = '';
-        }
-
-        // Check if user is authenticated
-        function checkAuth() {
-            const isAuthenticated = sessionStorage.getItem('authenticated');
-            if (!isAuthenticated) {
-                document.getElementById('loginContainer').classList.add('active');
-                document.getElementById('dashboardContainer').classList.remove('active');
-            } else {
-                document.getElementById('loginContainer').classList.remove('active');
-                document.getElementById('dashboardContainer').classList.add('active');
-                initializeDashboard();
-            }
-        }
+        // Sign-in happens at with.buyanyinsurance.ae/tools; middleware.js refuses anyone else
+        function logout() { window.location.href = '/tools/auth/logout'; }
 
         // Initialize dashboard
         let dashboardStarted = false;
@@ -2488,8 +2433,7 @@
             });
         })();
 
-        // Check authentication on page load
-        checkAuth();
+        initializeDashboard();
     </script>
 </body>
 </html>
