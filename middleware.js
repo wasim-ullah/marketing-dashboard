@@ -2,7 +2,8 @@
 // Cloudflare signed at sign-in, and it is checked here against Cloudflare's public keys. No shared secret.
 import { createRemoteJWKSet, compactVerify } from 'jose';
 
-export const config = { matcher: '/(.*)' };
+// Edge runtime: this project is CommonJS and jose is an ES module, which only the bundled edge build accepts.
+export const config = { matcher: '/(.*)', runtime: 'edge' };
 
 const CLIENT_ID = '4b47d38957ceba202df6e497566d59028a9ecf0589e3e1037676c818d1ec6fa7';
 const ISSUER = 'https://buyanyinsurance.cloudflareaccess.com/cdn-cgi/access/sso/oidc/' + CLIENT_ID;
