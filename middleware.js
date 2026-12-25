@@ -29,6 +29,8 @@ export default async function middleware(request) {
   const url = new URL(request.url);
   if (OPEN.includes(url.pathname)) return;
   if (url.pathname === '/api/llm-visibility' && url.searchParams.get('run')) return;
+  // TikTok's redirect back after approval; the handler only accepts a state the signed-in step created
+  if (url.pathname === '/api/tiktok-auth' && url.searchParams.get('auth_code') && url.searchParams.get('state')) return;
   if (await signedIn(request.headers.get('x-tools-identity'))) return;
   if (url.pathname === '/') return Response.redirect('https://with.buyanyinsurance.ae/tools/marketing', 302);
   return new Response('Open this from with.buyanyinsurance.ae/tools', { status: 403, headers: { 'Cache-Control': 'no-store' } });

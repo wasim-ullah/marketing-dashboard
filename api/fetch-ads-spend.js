@@ -7,7 +7,7 @@
  * - BING_DEVELOPER_TOKEN, BING_CUSTOMER_ID, BING_ACCOUNT_ID
  *   (or, preferred: BING_INGEST_SECRET + a Vercel Blob store, fed by scripts/microsoft-ads-script.js)
  * - Google Ads: BING_INGEST_SECRET + Vercel Blob, fed by scripts/google-ads-script.js
- * - TikTok Ads: data/tiktok-ads.json, daily rows copied from TikTok Ads Manager (no API yet)
+ * - TikTok Ads: TIKTOK_ACCESS_TOKEN + TIKTOK_ADVERTISER_ID (Marketing API); fallback data/tiktok-ads.json
  */
 
 module.exports = async function handler(req, res) {
@@ -257,10 +257,104 @@ async function fetchGoogleAdsData(startDate, endDate) {
 }
 
 /**
- * TikTok Ads: daily campaign rows kept in data/tiktok-ads.json (same shape as the
- * script-fed stores). Updated by hand or by a scheduled check from TikTok Ads Manager.
+ * TikTok Ads spend.
+ * Live route: TikTok Marketing API (report/integrated/get). The token is saved by /api/tiktok-auth
+ * (or set as TIKTOK_ACCESS_TOKEN); TIKTOK_ADVERTISER_ID defaults to BAI's ad account.
+ * TikTok's long-lived token does not expire unless the approval is revoked.
+ * Fallback: daily rows kept by hand in data/tiktok-ads.json.
  */
+const TIKTOK_API = 'https://business-api.tiktok.com/open_api/v1.3';
+const ttMemo = { currency: null, name: null, at: 0 };
+
+async function ttGet(path, params, token) {
+  const qs = new URLSearchParams(
+    Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
+  );
+  const res = await fetch(`${TIKTOK_API}${path}?${qs}`, { headers: { 'Access-Token': token } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.code !== 0) {
+    throw new Error(`TikTok API error: ${body.message || `HTTP ${res.status}`}${body.code ? ` (code ${body.code})` : ''}`);
+  }
+  return body.data || {};
+}
+
 async function fetchTiktokAdsData(startDate, endDate) {
+  const advertiserId = process.env.TIKTOK_ADVERTISER_ID || '7580319212640878609';
+  // Token: from Vercel env, or the one /api/tiktok-auth saved in the Blob store
+  let token = process.env.TIKTOK_ACCESS_TOKEN;
+  if (!token) {
+    try {
+      const { readJson } = require('../lib/json-store');
+      const saved = await readJson('tiktok-token');
+      token = saved && saved.access_token;
+    } catch (e) {
+      // no Blob store or nothing saved yet
+    }
+  }
+  if (token) return fetchTiktokViaApi(startDate, endDate, token, advertiserId);
+  return fetchTiktokFromFile(startDate, endDate);
+}
+
+async function fetchTiktokViaApi(startDate, endDate, token, advertiserId) {
+  const source = 'tiktok_ads';
+  const USD_TO_AED = 3.67;
+  try {
+    if (!ttMemo.currency || Date.now() - ttMemo.at > 60 * 60 * 1000) {
+      const info = await ttGet('/advertiser/info/', { advertiser_ids: [advertiserId], fields: ['name', 'currency'] }, token);
+      const a = (info.list || [])[0] || {};
+      ttMemo.currency = a.currency || 'AED';
+      ttMemo.name = a.name || null;
+      ttMemo.at = Date.now();
+    }
+    const currency = ttMemo.currency;
+    const rate = currency === 'AED' ? 1 : currency === 'USD' ? USD_TO_AED : null;
+    if (rate === null) throw new Error(`TikTok account currency ${currency} is not supported (expected AED or USD)`);
+
+    // Nothing before the account's first TikTok ad, and TikTok rejects future dates
+    const today = new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10); // Dubai date
+    const end = endDate > today ? today : endDate;
+    if (startDate > end) return { source, totalSpend: 0, bySource: {}, account: { id: advertiserId, name: ttMemo.name, currency } };
+
+    const bySource = {};
+    let totalSpend = 0;
+    let page = 1;
+    for (;;) {
+      const data = await ttGet('/report/integrated/get/', {
+        advertiser_id: advertiserId,
+        report_type: 'BASIC',
+        data_level: 'AUCTION_CAMPAIGN',
+        dimensions: ['campaign_id'],
+        metrics: ['campaign_name', 'spend', 'clicks', 'impressions', 'conversion'],
+        start_date: startDate,
+        end_date: end,
+        page,
+        page_size: 1000,
+      }, token);
+      for (const row of data.list || []) {
+        const m = row.metrics || {};
+        const id = row.dimensions?.campaign_id;
+        const name = m.campaign_name || `Campaign ${id}`;
+        const spend = (parseFloat(m.spend) || 0) * rate;
+        bySource[name] = bySource[name] || { spend: 0, clicks: 0, impressions: 0, conversions: 0, campaignId: id };
+        bySource[name].spend += spend;
+        bySource[name].clicks += parseInt(m.clicks) || 0;
+        bySource[name].impressions += parseInt(m.impressions) || 0;
+        bySource[name].conversions += parseInt(m.conversion) || 0;
+        totalSpend += spend;
+      }
+      const info = data.page_info || {};
+      if (!info.total_page || page >= info.total_page) break;
+      page++;
+    }
+    console.log(`[TikTok] ${ttMemo.name} ${startDate}..${end}: AED ${totalSpend.toFixed(2)}, ${Object.keys(bySource).length} campaigns`);
+    return { source, totalSpend, bySource, account: { id: advertiserId, name: ttMemo.name, currency } };
+  } catch (error) {
+    console.error('[TikTok] API error:', error.message);
+    return { source, totalSpend: 0, bySource: {}, error: error.message };
+  }
+}
+
+async function fetchTiktokFromFile(startDate, endDate) {
   const source = 'tiktok_ads';
   try {
     const store = require('../data/tiktok-ads.json');
@@ -276,10 +370,8 @@ async function fetchTiktokAdsData(startDate, endDate) {
       bySource[name].conversions += Number(r.conversions) || 0;
       totalSpend += Number(r.spend) || 0;
     }
-    const covered = store.coveredFrom;
     const lastDay = (store.rows || []).map((r) => r.date).sort().pop();
-    const notes = ['figures copied from TikTok Ads Manager'];
-    if (covered && startDate < covered) notes.push(`TikTok ads started ${covered}`);
+    const notes = ['not connected to the TikTok API yet (open /api/tiktok-auth), figures copied from TikTok Ads Manager'];
     if (lastDay && endDate > lastDay) notes.push(`last day entered ${lastDay}`);
     return {
       source,
