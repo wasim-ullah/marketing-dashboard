@@ -1,0 +1,10 @@
+{
+  "account": { "id": "7580319212640878609", "name": "Premium Choice Marketing LLC1205", "currency": "AED" },
+  "source": "Copied from TikTok Ads Manager (no API connection yet)",
+  "updatedAt": "2026-12-25T06:30:00Z",
+  "coveredFrom": "2026-12-24",
+  "rows": [
+    { "date": "2026-12-24", "campaignId": "ca_tt_quick_231226_en", "campaign": "ca_tt_quick_231226_en", "spend": 0, "clicks": 0, "impressions": 0, "conversions": 0 },
+    { "date": "2026-12-25", "campaignId": "ca_tt_quick_231226_en", "campaign": "ca_tt_quick_231226_en", "spend": 0, "clicks": 0, "impressions": 0, "conversions": 0 }
+  ]
+}

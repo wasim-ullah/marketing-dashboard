@@ -7,6 +7,7 @@
  * - BING_DEVELOPER_TOKEN, BING_CUSTOMER_ID, BING_ACCOUNT_ID
  *   (or, preferred: BING_INGEST_SECRET + a Vercel Blob store, fed by scripts/microsoft-ads-script.js)
  * - Google Ads: BING_INGEST_SECRET + Vercel Blob, fed by scripts/google-ads-script.js
+ * - TikTok Ads: data/tiktok-ads.json, daily rows copied from TikTok Ads Manager (no API yet)
  */
 
 module.exports = async function handler(req, res) {
@@ -36,14 +37,15 @@ module.exports = async function handler(req, res) {
 
   try {
     // Fetch from all three sources in parallel
-    const [facebookData, googleData, bingData] = await Promise.all([
+    const [facebookData, googleData, bingData, tiktokData] = await Promise.all([
       fetchFacebookAdsData(startDate, endDate),
       fetchGoogleAdsData(startDate, endDate),
       fetchBingAdsData(startDate, endDate),
+      fetchTiktokAdsData(startDate, endDate),
     ]);
 
     // Combine and structure the data
-    const combinedData = combineAdsData(facebookData, googleData, bingData);
+    const combinedData = combineAdsData(facebookData, googleData, bingData, tiktokData);
 
     return res.status(200).json({
       status: 'success',
@@ -252,6 +254,43 @@ async function fetchFacebookAdsData(startDate, endDate) {
  */
 async function fetchGoogleAdsData(startDate, endDate) {
   return fetchViaScript('google', 'Google Ads', startDate, endDate);
+}
+
+/**
+ * TikTok Ads: daily campaign rows kept in data/tiktok-ads.json (same shape as the
+ * script-fed stores). Updated by hand or by a scheduled check from TikTok Ads Manager.
+ */
+async function fetchTiktokAdsData(startDate, endDate) {
+  const source = 'tiktok_ads';
+  try {
+    const store = require('../data/tiktok-ads.json');
+    const bySource = {};
+    let totalSpend = 0;
+    for (const r of store.rows || []) {
+      if (r.date < startDate || r.date > endDate) continue;
+      const name = r.campaign || `Campaign ${r.campaignId}`;
+      bySource[name] = bySource[name] || { spend: 0, clicks: 0, impressions: 0, conversions: 0, campaignId: r.campaignId };
+      bySource[name].spend += Number(r.spend) || 0;
+      bySource[name].clicks += Number(r.clicks) || 0;
+      bySource[name].impressions += Number(r.impressions) || 0;
+      bySource[name].conversions += Number(r.conversions) || 0;
+      totalSpend += Number(r.spend) || 0;
+    }
+    const covered = store.coveredFrom;
+    const lastDay = (store.rows || []).map((r) => r.date).sort().pop();
+    const notes = ['figures copied from TikTok Ads Manager'];
+    if (covered && startDate < covered) notes.push(`TikTok ads started ${covered}`);
+    if (lastDay && endDate > lastDay) notes.push(`last day entered ${lastDay}`);
+    return {
+      source,
+      totalSpend,
+      bySource,
+      account: { ...(store.account || {}), updatedAt: store.updatedAt, manual: true, note: notes.join(' · ') },
+    };
+  } catch (error) {
+    console.error('[TikTok] data file error:', error.message);
+    return { source, totalSpend: 0, bySource: {}, error: error.message };
+  }
 }
 
 /**
@@ -499,21 +538,24 @@ function parseCsv(text) {
 /**
  * Combine data from all three platforms
  */
-function combineAdsData(facebookData, googleData, bingData) {
+function combineAdsData(facebookData, googleData, bingData, tiktokData = {}) {
   const combinedSpend = {
     facebook: facebookData.totalSpend || 0,
     google: googleData.totalSpend || 0,
     bing: bingData.totalSpend || 0,
+    tiktok: tiktokData.totalSpend || 0,
     total:
       (facebookData.totalSpend || 0) +
       (googleData.totalSpend || 0) +
-      (bingData.totalSpend || 0),
+      (bingData.totalSpend || 0) +
+      (tiktokData.totalSpend || 0),
   };
 
   const combinedBySource = {
     facebook_campaigns: facebookData.bySource || {},
     google_campaigns: googleData.bySource || {},
     bing_campaigns: bingData.bySource || {},
+    tiktok_campaigns: tiktokData.bySource || {},
   };
 
   return {
@@ -524,6 +566,7 @@ function combineAdsData(facebookData, googleData, bingData) {
       facebookSpend: combinedSpend.facebook,
       googleSpend: combinedSpend.google,
       bingSpend: combinedSpend.bing,
+      tiktokSpend: combinedSpend.tiktok,
       facebookPercentage:
         combinedSpend.total > 0
           ? ((combinedSpend.facebook / combinedSpend.total) * 100).toFixed(2)
@@ -540,10 +583,12 @@ function combineAdsData(facebookData, googleData, bingData) {
     facebookAccount: facebookData.account || null,
     bingAccount: bingData.account || null,
     googleAccount: googleData.account || null,
+    tiktokAccount: tiktokData.account || null,
     errors: {
       facebook: facebookData.error || null,
       google: googleData.error || null,
       bing: bingData.error || null,
+      tiktok: tiktokData.error || null,
     },
   };
 }
